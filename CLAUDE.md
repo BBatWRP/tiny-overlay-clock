@@ -459,3 +459,18 @@ Checked in English and Thai (the longer Thai labels fit).
   checkbox ignores `WM_CTLCOLORSTATIC` text colour and drew black on dark.
 - Verified by driving the real dialog: save → registry value written; type
   20 → pick preset → 32.0 back; delete → gone; Cancel → registry unchanged.
+
+**Card look (unreleased, exe 105,472 bytes).** Each group is a rounded card
+(`AddCard`/`g_cards`, painted in `PaintSettingsBackground` with GDI+
+`RoundFill`) on a darker background; headings sit above their card in
+`hFontHeader` (semibold). Palette is the `kUi*` constants — change colours
+there only. Edits are borderless, inset in a rounded field (`FieldRect`) whose
+underline turns accent on focus (`InvalidateField` on EN_SET/KILLFOCUS) and
+red when the format is invalid. Buttons, swatches, the startup toggle
+(`DrawToggle`, state in `GWLP_USERDATA`) and the trackbars (`DrawSlider` at
+CDDS_PREPAINT) are all custom drawn; Save is the accent-filled primary.
+Gotchas: `WS_CLIPCHILDREN` is required or the background paint wipes the
+children; a **disabled** edit sends `WM_CTLCOLORSTATIC`, not `...EDIT`, so the
+Custom box needs the field brush there too; the title bar uses
+`DWMWA_CAPTION_COLOR`/`BORDER_COLOR` (Windows 11) so the system accent
+colour does not paint a blue bar over the dark window.

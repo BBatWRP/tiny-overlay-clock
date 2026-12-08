@@ -309,7 +309,7 @@ enum StrId {
 };
 
 static const WCHAR* kStrEN[S_COUNT] = {
-    L"EdgeClock Settings", L"TEXT", L"EFFECT", L"BEHAVIOR", L"POSITION",
+    L"EdgeClock Settings", L"Text", L"Effect", L"Behavior", L"Position",
     L"Font", L"Choose…", L"Size (px)", L"Weight", L"Color", L"Format", L"Custom",
     L"Effect", L"Width", L"Color", L"Power", L"Opacity",
     L"Slide time", L"Corner", L"Monitor", L"Offset X", L"Y",
@@ -327,7 +327,7 @@ static const WCHAR* kStrEN[S_COUNT] = {
     L"EdgeClock settings", L"Settings imported.", L"Could not read that settings file.",
     L"Could not write the settings file.",
     L"%s (not connected)",
-    L"Preset", L"GENERAL", L"Delete", L"Preset name", L"Presets",
+    L"Preset", L"General", L"Delete", L"Preset name", L"Presets",
     L"Export…", L"Import…", L"Save as"
 };
 
@@ -426,13 +426,9 @@ inline const WCHAR* L(int id) { return g_str[id]; }
 #define ID_BTN_EXPORT 3030
 #define ID_BTN_IMPORT 3031
 
-// Static controls in these ID ranges get special colouring:
-// section headers use an accent text colour, separators are painted as
-// 1px lines by returning a grey brush from WM_CTLCOLORSTATIC.
+// Group headings (semibold, brightest text) take ids from this range.
 #define ID_SECTION_FIRST 3100
 #define ID_SECTION_LAST  3119
-#define ID_SEP_FIRST     3120
-#define ID_SEP_LAST      3139
 
 enum AnimState {
     STATE_VISIBLE,
@@ -1449,6 +1445,7 @@ void RecalculateAll(HWND hwnd); // fwd decl
 
 // Reads all dialog controls + temp colors/font into Config (with clamping)
 // and repaints the clock. Used for both live preview and Save.
+void InvalidateField(HWND edit);
 void ApplyPreview(HWND hwnd) {
     TCHAR buf[64];
 
@@ -1473,6 +1470,7 @@ void ApplyPreview(HWND hwnd) {
     if (g_fmtInvalid == fmtOk) {
         g_fmtInvalid = !fmtOk;
         InvalidateRect(GetDlgItem(hwnd, ID_EDIT_TIME_FORMAT), NULL, TRUE);
+        InvalidateField(GetDlgItem(hwnd, ID_EDIT_TIME_FORMAT));
     }
 
     Config::animDuration = (int)SendMessage(GetDlgItem(hwnd, ID_TRACK_ANIM_SPEED), TBM_GETPOS, 0, 0) * 100;
@@ -1538,12 +1536,27 @@ void RevertPreview(HWND hwnd) {
     }
 }
 
-// Dark Mode Resources
+// --- Settings palette (Windows 11 dark) --------------------------------------
+// Groups sit on rounded cards a step lighter than the window; inputs are a step
+// lighter again. One accent (the Win11 dark-theme light blue) marks the primary
+// button, focus, slider fill and an "on" switch.
+const COLORREF kUiBg        = RGB(32, 32, 32);
+const COLORREF kUiCard      = RGB(43, 43, 43);
+const COLORREF kUiCardLine  = RGB(54, 54, 54);
+const COLORREF kUiField     = RGB(56, 56, 56);
+const COLORREF kUiFieldLine = RGB(68, 68, 68);
+const COLORREF kUiAccent    = RGB(76, 194, 255);
+const COLORREF kUiBad       = RGB(110, 40, 40);
+const COLORREF kUiText      = RGB(235, 235, 235);
+const COLORREF kUiLabel     = RGB(205, 205, 205);
+const COLORREF kUiTextDim   = RGB(150, 150, 150);
+
 HBRUSH hBrushDark = NULL;
+HBRUSH hBrushCard = NULL;
 HBRUSH hBrushEdit = NULL;
-HBRUSH hBrushSep = NULL;
 HBRUSH hBrushBad = NULL;
 HFONT hFontSegoe = NULL;
+HFONT hFontHeader = NULL; // Semibold, for the group headings
 
 // --- DPI scaling for the Settings dialog ------------------------------------
 // The manifest declares PerMonitorV2, so Windows does NOT scale our windows
@@ -1572,15 +1585,15 @@ int QueryDpi(HWND hwnd) {
 
 inline int DS(int v) { return MulDiv(v, g_dlgDpi, 96); }
 
-// The finished layout is ~596x466 logical units. At very high scaling (250%+)
+// The finished layout is ~600x560 logical units (window, caption included). At very high scaling (250%+)
 // that would not fit the work area and the button row would fall off the
 // bottom, so the layout scale is capped to what fits on the given monitor.
 int CapDlgDpi(int dpi, HMONITOR hMon) {
     MONITORINFO mi;
     mi.cbSize = sizeof(mi);
     if (GetMonitorInfo(hMon, &mi)) {
-        int maxByH = MulDiv(96, mi.rcWork.bottom - mi.rcWork.top, 466);
-        int maxByW = MulDiv(96, mi.rcWork.right - mi.rcWork.left, 596);
+        int maxByH = MulDiv(96, mi.rcWork.bottom - mi.rcWork.top, 560);
+        int maxByW = MulDiv(96, mi.rcWork.right - mi.rcWork.left, 600);
         int cap = maxByH < maxByW ? maxByH : maxByW;
         if (cap >= 96 && dpi > cap) return cap;
     }
@@ -1623,6 +1636,123 @@ HWND StyleControl(HWND hCtrl) {
     return hCtrl;
 }
 
+HWND SetHeaderFont(HWND hwnd) {
+    if (!hFontHeader) {
+        hFontHeader = CreateFont(DS(19), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, VARIABLE_PITCH, _T("Segoe UI"));
+    }
+    SendMessage(hwnd, WM_SETFONT, (WPARAM)hFontHeader, TRUE);
+    return hwnd;
+}
+
+// --- Cards and fields -----------------------------------------------------------
+// Card rects are recorded at 96 DPI by WM_CREATE and scaled on paint, so a
+// WM_DPICHANGED needs no extra bookkeeping for them.
+struct Card96 { int x, y, w, h; };
+Card96 g_cards[8];
+int g_nCards = 0;
+
+void AddCard(int x, int y, int w, int h) {
+    if (g_nCards < 8) {
+        g_cards[g_nCards].x = x; g_cards[g_nCards].y = y;
+        g_cards[g_nCards].w = w; g_cards[g_nCards].h = h;
+        ++g_nCards;
+    }
+}
+
+RECT CardRect(int i) {
+    RECT rc = { DS(g_cards[i].x), DS(g_cards[i].y),
+                DS(g_cards[i].x + g_cards[i].w), DS(g_cards[i].y + g_cards[i].h) };
+    return rc;
+}
+
+RECT ChildRect(HWND dlg, HWND ctl) {
+    RECT rc;
+    GetWindowRect(ctl, &rc);
+    MapWindowPoints(NULL, dlg, (LPPOINT)&rc, 2);
+    return rc;
+}
+
+// Whether a control sits on a card (its background is then the card colour).
+bool OnCard(HWND dlg, HWND ctl) {
+    RECT rc = ChildRect(dlg, ctl);
+    POINT c = { (rc.left + rc.right) / 2, (rc.top + rc.bottom) / 2 };
+    for (int i = 0; i < g_nCards; ++i) {
+        RECT k = CardRect(i);
+        if (PtInRect(&k, c)) return true;
+    }
+    return false;
+}
+
+// Edits are created inset (see EDIT in WM_CREATE) and borderless; the dialog
+// paints the rounded field around them.
+RECT FieldRect(HWND dlg, HWND edit) {
+    RECT rc = ChildRect(dlg, edit);
+    InflateRect(&rc, DS(6), DS(2));
+    return rc;
+}
+
+void InvalidateField(HWND edit) {
+    HWND dlg = GetParent(edit);
+    RECT rc = FieldRect(dlg, edit);
+    InvalidateRect(dlg, &rc, TRUE);
+}
+
+inline Color GpColor(COLORREF c) { return Color(255, GetRValue(c), GetGValue(c), GetBValue(c)); }
+
+// Antialiased rounded rect; the half-pixel inset keeps a 1 px stroke crisp.
+void RoundFill(Graphics& g, const RECT& rc, float rad, COLORREF fill, COLORREF line) {
+    RectF r((REAL)rc.left + 0.5f, (REAL)rc.top + 0.5f,
+            (REAL)(rc.right - rc.left - 1), (REAL)(rc.bottom - rc.top - 1));
+    GraphicsPath path;
+    AddRoundRect(path, r, rad);
+    SolidBrush b(GpColor(fill));
+    g.FillPath(&b, &path);
+    Pen pen(GpColor(line), 1.0f);
+    g.DrawPath(&pen, &path);
+}
+
+// Keyboard focus ring for owner-drawn controls: only after keyboard use, like
+// the system's own focus cues.
+bool ShowFocus(LPDRAWITEMSTRUCT pDIS) {
+    return (pDIS->itemState & ODS_FOCUS) && !(pDIS->itemState & ODS_NOFOCUSRECT);
+}
+
+void FocusRing(Graphics& g, RECT rc, float rad) {
+    InflateRect(&rc, -DS(1), -DS(1));
+    RectF r((REAL)rc.left + 0.5f, (REAL)rc.top + 0.5f,
+            (REAL)(rc.right - rc.left - 1), (REAL)(rc.bottom - rc.top - 1));
+    GraphicsPath path;
+    AddRoundRect(path, r, rad);
+    Pen pen(Color(255, 255, 255, 255), 1.5f);
+    g.DrawPath(&pen, &path);
+}
+
+// Window background: cards, then a rounded field behind every edit, with a
+// Fluent-style bottom line (accent and thicker while focused).
+void PaintSettingsBackground(HWND hwnd, HDC hdc) {
+    RECT rc;
+    GetClientRect(hwnd, &rc);
+    FillRect(hdc, &rc, hBrushDark);
+    Graphics g(hdc);
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    for (int i = 0; i < g_nCards; ++i) RoundFill(g, CardRect(i), (float)DS(8), kUiCard, kUiCardLine);
+
+    HWND focus = GetFocus();
+    for (HWND c = GetWindow(hwnd, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
+        TCHAR cls[8];
+        if (!GetClassName(c, cls, 8) || lstrcmpi(cls, _T("Edit")) != 0) continue;
+        RECT f = FieldRect(hwnd, c);
+        bool bad = g_fmtInvalid && GetDlgCtrlID(c) == ID_EDIT_TIME_FORMAT;
+        RoundFill(g, f, (float)DS(4), bad ? kUiBad : kUiField, kUiFieldLine);
+        bool foc = (c == focus);
+        REAL t = foc ? (REAL)DS(2) : 1.0f;
+        SolidBrush line(GpColor(foc ? kUiAccent : RGB(120, 120, 120)));
+        g.FillRectangle(&line, (REAL)(f.left + DS(3)), (REAL)f.bottom - t,
+                        (REAL)(f.right - f.left - DS(6)), t);
+    }
+}
+
 // --- Hover tracking for owner-drawn buttons ---
 HWND g_hoverBtn = NULL;
 
@@ -1656,30 +1786,99 @@ HWND HoverButton(HWND hBtn) {
     return hBtn;
 }
 
-// Shared owner-draw renderer for the flat dark-grey buttons
-void DrawDarkButton(LPDRAWITEMSTRUCT pDIS, LPCTSTR text) {
+// Shared owner-draw renderer: rounded and antialiased; the primary button
+// uses the accent with dark text (Windows 11 dark theme).
+void DrawDarkButton(LPDRAWITEMSTRUCT pDIS, LPCTSTR text, bool primary = false) {
     bool hover = (g_hoverBtn == pDIS->hwndItem);
-    COLORREF bg = (pDIS->itemState & ODS_SELECTED) ? RGB(85, 85, 85)
-                : hover ? RGB(74, 74, 74) : RGB(60, 60, 60);
-    HBRUSH hBrush = CreateSolidBrush(bg);
-    FillRect(pDIS->hDC, &pDIS->rcItem, hBrush);
-    DeleteObject(hBrush);
+    bool pressed = (pDIS->itemState & ODS_SELECTED) != 0;
+    HDC hdc = pDIS->hDC;
+    FillRect(hdc, &pDIS->rcItem, OnCard(GetParent(pDIS->hwndItem), pDIS->hwndItem) ? hBrushCard : hBrushDark);
 
-    HBRUSH hBorder = CreateSolidBrush(hover ? RGB(140, 140, 140) : RGB(100, 100, 100));
-    FrameRect(pDIS->hDC, &pDIS->rcItem, hBorder);
-    DeleteObject(hBorder);
+    COLORREF fill, line;
+    if (primary) {
+        fill = pressed ? RGB(66, 166, 220) : hover ? RGB(110, 208, 255) : kUiAccent;
+        line = fill;
+    } else {
+        fill = pressed ? RGB(50, 50, 50) : hover ? RGB(68, 68, 68) : RGB(59, 59, 59);
+        line = RGB(74, 74, 74);
+    }
+    {
+        Graphics g(hdc);
+        g.SetSmoothingMode(SmoothingModeAntiAlias);
+        RoundFill(g, pDIS->rcItem, (float)DS(5), fill, line);
+        if (ShowFocus(pDIS)) FocusRing(g, pDIS->rcItem, (float)DS(5));
+    }
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, primary ? RGB(0, 0, 0) : pressed ? RGB(200, 200, 200) : kUiText);
+    HFONT hOldFont = (HFONT)SelectObject(hdc, hFontSegoe);
+    RECT rcT = pDIS->rcItem;
+    DrawText(hdc, text, -1, &rcT, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    SelectObject(hdc, hOldFont);
+}
 
-    SetBkMode(pDIS->hDC, TRANSPARENT);
-    SetTextColor(pDIS->hDC, hover ? RGB(255, 255, 255) : RGB(220, 220, 220));
-    HFONT hOldFont = (HFONT)SelectObject(pDIS->hDC, hFontSegoe);
-    DrawText(pDIS->hDC, text, -1, &pDIS->rcItem, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    SelectObject(pDIS->hDC, hOldFont);
+// Colour swatch button: the colour itself in a rounded frame.
+void DrawSwatch(LPDRAWITEMSTRUCT pDIS, COLORREF color) {
+    FillRect(pDIS->hDC, &pDIS->rcItem, hBrushCard);
+    bool hover = (g_hoverBtn == pDIS->hwndItem);
+    Graphics g(pDIS->hDC);
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    RoundFill(g, pDIS->rcItem, (float)DS(4), color, hover ? RGB(170, 170, 170) : RGB(90, 90, 90));
+    if (ShowFocus(pDIS)) FocusRing(g, pDIS->rcItem, (float)DS(4));
+}
 
-    // Keyboard focus needs to be visible now that Tab navigation works
-    if (pDIS->itemState & ODS_FOCUS) {
-        RECT rcF = pDIS->rcItem;
-        InflateRect(&rcF, -3, -3);
-        DrawFocusRect(pDIS->hDC, &rcF);
+// On/off switch (Run on Startup). Its state lives in GWLP_USERDATA.
+void DrawToggle(LPDRAWITEMSTRUCT pDIS) {
+    FillRect(pDIS->hDC, &pDIS->rcItem, hBrushCard);
+    bool on = GetWindowLongPtr(pDIS->hwndItem, GWLP_USERDATA) != 0;
+    bool hover = (g_hoverBtn == pDIS->hwndItem);
+    RECT rc = pDIS->rcItem;
+    InflateRect(&rc, -DS(2), -DS(2));
+    Graphics g(pDIS->hDC);
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    float h = (float)(rc.bottom - rc.top);
+    if (on) {
+        COLORREF a = hover ? RGB(110, 208, 255) : kUiAccent;
+        RoundFill(g, rc, h / 2, a, a);
+    } else {
+        RoundFill(g, rc, h / 2, hover ? RGB(52, 52, 52) : kUiCard, RGB(200, 200, 200));
+    }
+    float d = h * (hover ? 0.62f : 0.52f);
+    float cy = rc.top + h / 2;
+    float cx = on ? rc.right - h / 2 : rc.left + h / 2;
+    SolidBrush knob(on ? Color(255, 0, 0, 0) : Color(255, 205, 205, 205));
+    g.FillEllipse(&knob, cx - d / 2, cy - d / 2, d, d);
+    if (ShowFocus(pDIS)) FocusRing(g, pDIS->rcItem, (float)(pDIS->rcItem.bottom - pDIS->rcItem.top) / 2);
+}
+
+// Slider: rounded track, accent fill up to a round thumb. Drawn entirely here
+// (CDDS_PREPAINT + CDRF_SKIPDEFAULT): the stock thumb is too narrow for a
+// circle, and its dotted focus rectangle is replaced by a ring.
+void DrawSlider(LPNMCUSTOMDRAW cd) {
+    HWND tb = cd->hdr.hwndFrom;
+    RECT ch, th;
+    SendMessage(tb, TBM_GETCHANNELRECT, 0, (LPARAM)&ch);
+    SendMessage(tb, TBM_GETTHUMBRECT, 0, (LPARAM)&th);
+    FillRect(cd->hdc, &cd->rc, hBrushCard);
+    Graphics g(cd->hdc);
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    REAL mid = (REAL)(th.top + th.bottom) / 2, cx = (REAL)(th.left + th.right) / 2;
+    REAL tk = (REAL)DS(4), left = (REAL)ch.left + DS(2), right = (REAL)ch.right - DS(2);
+    GraphicsPath full, done;
+    AddRoundRect(full, RectF(left, mid - tk / 2, right - left, tk), tk / 2);
+    AddRoundRect(done, RectF(left, mid - tk / 2, cx - left, tk), tk / 2);
+    SolidBrush rest(Color(255, 95, 95, 95)), fill(GpColor(kUiAccent));
+    g.FillPath(&rest, &full);
+    if (cx - left >= tk) g.FillPath(&fill, &done);
+    REAL od = (REAL)DS(20), id = (REAL)DS(11);
+    SolidBrush ring(Color(255, 69, 69, 69));
+    g.FillEllipse(&ring, cx - od / 2, mid - od / 2, od, od);
+    Pen edge(Color(255, 82, 82, 82), 1.0f);
+    g.DrawEllipse(&edge, cx - od / 2 + 0.5f, mid - od / 2 + 0.5f, od - 1, od - 1);
+    g.FillEllipse(&fill, cx - id / 2, mid - id / 2, id, id);
+    bool cues = !(SendMessage(tb, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS);
+    if (GetFocus() == tb && cues) {
+        Pen focusPen(Color(255, 255, 255, 255), 1.5f);
+        g.DrawEllipse(&focusPen, cx - od / 2 + 0.75f, mid - od / 2 + 0.75f, od - 1.5f, od - 1.5f);
     }
 }
 
@@ -1823,18 +2022,26 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             lstrcpyW(g_cfgSnapshot.fontName, Config::fontName);
             lstrcpyW(g_cfgSnapshot.timeFormat, Config::timeFormat);
 
-            // "Minimal Modern" Design - Dark Theme
-            hBrushDark = CreateSolidBrush(RGB(32, 32, 32)); // Dark Background
-            hBrushEdit = CreateSolidBrush(RGB(50, 50, 50)); // Darker Grey Edit Fields
-            hBrushSep  = CreateSolidBrush(RGB(70, 70, 70)); // Section separator lines
-            hBrushBad  = CreateSolidBrush(RGB(110, 40, 40)); // Invalid custom format
+            GdiplusEnsure(); // Cards, fields and buttons are drawn antialiased with GDI+
+            hBrushDark = CreateSolidBrush(kUiBg);
+            hBrushCard = CreateSolidBrush(kUiCard);
+            hBrushEdit = CreateSolidBrush(kUiField);
+            hBrushBad  = CreateSolidBrush(kUiBad);
             g_fmtInvalid = false;
+            g_nCards = 0;
 
-            // Two-column layout, authored at 96 DPI and scaled via DS().
-            const int LX = 16, LLW = 74, LCX = 94, LCW = 176;   // left column
-            const int RX = 300, RLW = 74, RCX = 378, RCW = 160;  // right column
-            const int H = 24, GAP = 32, HDRH = 18;
-            int sectionId = ID_SECTION_FIRST, sepId = ID_SEP_FIRST;
+            // Layout, authored at 96 DPI and scaled via DS(). Windows 11
+            // Settings style: a heading above each group, the group's rows on
+            // a rounded card; two columns of cards under a full-width bar.
+            const int M = 16, PADX = 14, PADY = 12, CGAP = 12, SGAP = 16;
+            const int LCARD = M, LCARDW = 282;                     // left cards
+            const int RCARD = LCARD + LCARDW + CGAP, RCARDW = 266; // right cards
+            const int LX = LCARD + PADX, LLW = 74, LCX = LX + 78, LCW = 176;
+            const int RX = RCARD + PADX, RLW = 74, RCX = RX + 78, RCW = 160;
+            const int RE = RCX + RCW;                              // right content edge
+            const int CARDR = RCARD + RCARDW;                      // right card edge
+            const int H = 24, GAP = 32, HDRH = 22;
+            int sectionId = ID_SECTION_FIRST;
             TCHAR buf[64];
 
             // Helper macros keep the control wall readable
@@ -1843,25 +2050,26 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
                              hwnd, (HMENU)(UINT_PTR)(id), NULL, NULL)
             #define LABEL(txt, x, y, w) \
                 StyleControl(MK(_T("STATIC"), txt, SS_CENTERIMAGE, x, y, w, H, 0))
+            // Borderless and inset: PaintSettingsBackground draws the rounded field.
             #define EDIT(x, y, w, id) \
-                StyleControl(MK(_T("EDIT"), _T(""), WS_BORDER | WS_TABSTOP | ES_CENTER | ES_AUTOHSCROLL, x, y, w, H, id))
+                StyleControl(MK(_T("EDIT"), _T(""), WS_TABSTOP | ES_CENTER | ES_AUTOHSCROLL, (x) + 6, (y) + 2, (w) - 12, H - 4, id))
             #define COMBO(x, y, w, id) \
                 StyleControl(MK(_T("COMBOBOX"), _T(""), WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, x, y, w, 220, id))
             #define ODBTN(txt, x, y, w, h, id) \
                 HoverButton(StyleControl(MK(_T("BUTTON"), txt, WS_TABSTOP | BS_OWNERDRAW, x, y, w, h, id)))
-            #define SECTION(txt, x, y, w) do { \
-                StyleControl(MK(_T("STATIC"), txt, SS_CENTERIMAGE, x, y, w, HDRH, sectionId++)); \
-                MK(_T("STATIC"), _T(""), 0, x, (y) + HDRH + 2, w, 1, sepId++); \
-            } while (0)
+            #define HEADER(txt, cardX, y) \
+                SetHeaderFont(MK(_T("STATIC"), txt, SS_CENTERIMAGE, (cardX) + 4, y, 220, HDRH, sectionId++))
+            #define SLIDER(x, y, w, id) \
+                MK(TRACKBAR_CLASS, _T(""), WS_TABSTOP, x, (y) - 2, w, 28, id)
 
-            // Content spans LX .. RE; margins match on both sides.
-            const int RE = RCX + RCW;
+            int y, cardTop;
 
             // ================= TOP BAR: whole configurations =================
             // Presets and settings files both save/load everything at once,
-            // so they share one bar above the per-setting columns.
+            // so they share one card above the per-setting groups.
             // Controls are created empty; LoadControls fills them from Config.
-            int y = 12;
+            cardTop = 12;
+            y = cardTop + PADY;
             LABEL(L(S_PRESET), LX, y, LLW);
             // Editable: pick a name to load it, or type one and "Save as".
             HWND hPreset = StyleControl(MK(_T("COMBOBOX"), _T(""),
@@ -1870,18 +2078,19 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             SendMessage(hPreset, CB_LIMITTEXT, 31, 0);
             SendMessage(hPreset, CB_SETCUEBANNER, 0, (LPARAM)L(S_PRESET_HINT));
             FillPresetCombo(hPreset);
-            ODBTN(L(S_SAVE_AS), LCX + 136, y, 70, H, ID_BTN_PRESET_SAVE);
-            ODBTN(L(S_DELETE), LCX + 212, y, 60, H, ID_BTN_PRESET_DEL);
-            ODBTN(L(S_IMPORT_BTN), RE - 150, y, 72, H, ID_BTN_IMPORT);
-            ODBTN(L(S_EXPORT_BTN), RE - 72, y, 72, H, ID_BTN_EXPORT);
-            y += H + 12;
-            MK(_T("STATIC"), _T(""), 0, LX, y, RE - LX, 1, sepId++);
-            const int colTop = y + 14;
+            ODBTN(L(S_SAVE_AS), LCX + 138, y, 74, H, ID_BTN_PRESET_SAVE);
+            ODBTN(L(S_DELETE), LCX + 218, y, 62, H, ID_BTN_PRESET_DEL);
+            ODBTN(L(S_IMPORT_BTN), RE - 154, y, 74, H, ID_BTN_IMPORT);
+            ODBTN(L(S_EXPORT_BTN), RE - 74, y, 74, H, ID_BTN_EXPORT);
+            y += H + PADY;
+            AddCard(LCARD, cardTop, CARDR - LCARD, y - cardTop);
+            const int colTop = y + SGAP;
 
             // ================= LEFT COLUMN =================
             y = colTop;
-            SECTION(L(S_SEC_TEXT), LX, y, LCX - LX + LCW);
-            y += HDRH + 12;
+            HEADER(L(S_SEC_TEXT), LCARD, y);
+            cardTop = y + HDRH + 6;
+            y = cardTop + PADY;
 
             // Font: name + chooser
             LABEL(L(S_FONT), LX, y, LLW);
@@ -1920,10 +2129,13 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             // 31 were silently cut off, which could split a %-code and make
             // the whole format invalid.
             SendMessage(hFmt, EM_LIMITTEXT, 31, 0);
+            y += H + PADY;
+            AddCard(LCARD, cardTop, LCARDW, y - cardTop);
 
-            y += GAP + 8;
-            SECTION(L(S_SEC_EFFECT), LX, y, LCX - LX + LCW);
-            y += HDRH + 12;
+            y += SGAP;
+            HEADER(L(S_SEC_EFFECT), LCARD, y);
+            cardTop = y + HDRH + 6;
+            y = cardTop + PADY;
 
             LABEL(L(S_EFFECT), LX, y, LLW);
             HWND hFx = COMBO(LCX, y, LCW, ID_COMBO_EFFECT);
@@ -1940,23 +2152,26 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             y += GAP;
             // Effect intensity
             LABEL(L(S_POWER), LX, y, LLW);
-            HWND hPow = MK(TRACKBAR_CLASS, _T(""), WS_TABSTOP, LCX - 4, y, 124, 28, ID_TRACK_FXPOWER);
+            HWND hPow = SLIDER(LCX - 4, y, 128, ID_TRACK_FXPOWER);
             SendMessage(hPow, TBM_SETRANGE, TRUE, MAKELPARAM(10, 200));
-            StyleControl(MK(_T("STATIC"), _T(""), SS_CENTERIMAGE, LCX + 124, y, 52, H, ID_STATIC_FXPOWER_VAL));
+            StyleControl(MK(_T("STATIC"), _T(""), SS_CENTERIMAGE | SS_RIGHT, LCX + 128, y, 48, H, ID_STATIC_FXPOWER_VAL));
 
             y += GAP;
             // Opacity
             LABEL(L(S_OPACITY), LX, y, LLW);
-            HWND hOpTrack = MK(TRACKBAR_CLASS, _T(""), WS_TABSTOP, LCX - 4, y, 124, 28, ID_TRACK_OPACITY);
+            HWND hOpTrack = SLIDER(LCX - 4, y, 128, ID_TRACK_OPACITY);
             SendMessage(hOpTrack, TBM_SETRANGE, TRUE, MAKELPARAM(20, 100));
-            StyleControl(MK(_T("STATIC"), _T(""), SS_CENTERIMAGE, LCX + 124, y, 52, H, ID_STATIC_OPACITY_VAL));
+            StyleControl(MK(_T("STATIC"), _T(""), SS_CENTERIMAGE | SS_RIGHT, LCX + 128, y, 48, H, ID_STATIC_OPACITY_VAL));
+            y += H + PADY;
+            AddCard(LCARD, cardTop, LCARDW, y - cardTop);
 
-            int leftBottom = y + GAP;
+            int leftBottom = y;
 
             // ================= RIGHT COLUMN =================
             y = colTop;
-            SECTION(L(S_SEC_POSITION), RX, y, RCX - RX + RCW);
-            y += HDRH + 12;
+            HEADER(L(S_SEC_POSITION), RCARD, y);
+            cardTop = y + HDRH + 6;
+            y = cardTop + PADY;
 
             LABEL(L(S_CORNER), RX, y, RLW);
             HWND hCorner = COMBO(RCX, y, RCW, ID_COMBO_CORNER);
@@ -1994,49 +2209,55 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             y += GAP;
             // Offsets — allow negative & float (no ES_NUMBER)
             LABEL(L(S_OFFSET_X), RX, y, RLW);
-            EDIT(RCX, y, 60, ID_EDIT_OFFSET_X);
-            LABEL(L(S_OFFSET_Y), RCX + 66, y, 20);
-            EDIT(RCX + 92, y, 60, ID_EDIT_OFFSET_Y);
+            EDIT(RCX, y, 64, ID_EDIT_OFFSET_X);
+            LABEL(L(S_OFFSET_Y), RCX + 72, y, 20);
+            EDIT(RCX + 96, y, 64, ID_EDIT_OFFSET_Y);
+            y += H + PADY;
+            AddCard(RCARD, cardTop, RCARDW, y - cardTop);
 
-            y += GAP + 8;
-            SECTION(L(S_SEC_BEHAVIOR), RX, y, RCX - RX + RCW);
-            y += HDRH + 12;
+            y += SGAP;
+            HEADER(L(S_SEC_BEHAVIOR), RCARD, y);
+            cardTop = y + HDRH + 6;
+            y = cardTop + PADY;
 
             LABEL(L(S_ANIM_SPEED), RX, y, RLW);
-            HWND hTrack = MK(TRACKBAR_CLASS, _T(""), WS_TABSTOP, RCX - 4, y, 108, 28, ID_TRACK_ANIM_SPEED);
+            HWND hTrack = SLIDER(RCX - 4, y, 116, ID_TRACK_ANIM_SPEED);
             SendMessage(hTrack, TBM_SETRANGE, TRUE, MAKELPARAM(0, 20));
-            StyleControl(MK(_T("STATIC"), _T(""), SS_CENTERIMAGE, RCX + 108, y, 52, H, ID_STATIC_DURATION_VAL));
+            StyleControl(MK(_T("STATIC"), _T(""), SS_CENTERIMAGE | SS_RIGHT, RCX + 116, y, 44, H, ID_STATIC_DURATION_VAL));
+            y += H + PADY;
+            AddCard(RCARD, cardTop, RCARDW, y - cardTop);
 
-            y += GAP + 8;
-            SECTION(L(S_SEC_GENERAL), RX, y, RCX - RX + RCW);
-            y += HDRH + 12;
+            y += SGAP;
+            HEADER(L(S_SEC_GENERAL), RCARD, y);
+            cardTop = y + HDRH + 6;
+            y = cardTop + PADY;
 
-            // Unthemed, so WM_CTLCOLORSTATIC's light text reaches the label
-            HWND hRun = MK(_T("BUTTON"), L(S_MENU_STARTUP), WS_TABSTOP | BS_AUTOCHECKBOX,
-                           RX, y, RCX - RX + RCW, H, ID_CHK_STARTUP);
-            SetWindowTheme(hRun, L"", L"");
-            StyleControl(hRun);
-            SendMessage(hRun, BM_SETCHECK, IsStartupEnabled() ? BST_CHECKED : BST_UNCHECKED, 0);
+            // Switch on the right, label on the left (Windows 11 Settings)
+            LABEL(L(S_MENU_STARTUP), RX, y, RE - RX - 52);
+            HWND hRun = ODBTN(_T(""), RE - 44, y, 44, H, ID_CHK_STARTUP);
+            SetWindowLongPtr(hRun, GWLP_USERDATA, IsStartupEnabled() ? 1 : 0);
 
             y += GAP;
             LABEL(L(S_MENU_LANG), RX, y, RLW);
             HWND hLang = COMBO(RCX, y, RCW, ID_COMBO_LANG);
             SetWindowTheme(hLang, L"DarkMode_CFD", NULL);
             for (int i = 0; i < 3; ++i) SendMessage(hLang, CB_ADDSTRING, 0, (LPARAM)L(S_LANG_AUTO + i));
+            y += H + PADY;
+            AddCard(RCARD, cardTop, RCARDW, y - cardTop);
 
-            int rightBottom = y + GAP;
+            int rightBottom = y;
 
             // ================= FOOTER =================
-            // Commit buttons right-aligned, primary first (Save, Cancel);
-            // Defaults sits apart on the left so it is never hit for Cancel.
-            int by = (leftBottom > rightBottom ? leftBottom : rightBottom);
-            MK(_T("STATIC"), _T(""), 0, LX, by, RE - LX, 1, sepId++);
-            by += 14;
-            ODBTN(L(S_DEFAULTS), LX, by, 90, 30, ID_BTN_RESET);
-            ODBTN(L(S_SAVE), RE - 170, by, 82, 30, ID_BTN_SAVE);
-            ODBTN(L(S_CANCEL), RE - 82, by, 82, 30, ID_BTN_CANCEL);
+            // On the window background, below the cards. Commit buttons
+            // right-aligned, primary first (Save, Cancel); Defaults sits apart
+            // on the left so it is never hit for Cancel.
+            int by = (leftBottom > rightBottom ? leftBottom : rightBottom) + SGAP + 4;
+            ODBTN(L(S_DEFAULTS), LCARD, by, 96, 32, ID_BTN_RESET);
+            ODBTN(L(S_SAVE), CARDR - 184, by, 88, 32, ID_BTN_SAVE);
+            ODBTN(L(S_CANCEL), CARDR - 88, by, 88, 32, ID_BTN_CANCEL);
 
-            #undef SECTION
+            #undef SLIDER
+            #undef HEADER
             #undef ODBTN
             #undef COMBO
             #undef EDIT
@@ -2045,8 +2266,8 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
 
             // Size the window to the finished layout and centre it on the
             // monitor under the cursor (all in physical pixels).
-            g_dlgClientW96 = RE + LX;
-            g_dlgClientH96 = by + 30 + 16;
+            g_dlgClientW96 = CARDR + M;
+            g_dlgClientH96 = by + 32 + M;
             RECT rcNeed = { 0, 0, DS(g_dlgClientW96), DS(g_dlgClientH96) };
             AdjustRectForDpi(&rcNeed, hwnd, (UINT)QueryDpi(hwnd));
             int wndW = rcNeed.right - rcNeed.left;
@@ -2069,71 +2290,52 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             break;
         }
 
-        case WM_ERASEBKGND: {
-            RECT rc;
-            GetClientRect(hwnd, &rc);
-            FillRect((HDC)wParam, &rc, hBrushDark ? hBrushDark : (HBRUSH)GetStockObject(BLACK_BRUSH));
+        case WM_ERASEBKGND:
+            PaintSettingsBackground(hwnd, (HDC)wParam);
             return 1;
-        }
 
         case WM_CTLCOLORDLG:
         case WM_CTLCOLORSTATIC:
         case WM_CTLCOLORBTN: {
-            int cid = GetDlgCtrlID((HWND)lParam);
-            // A 1px-high static painted with the grey brush = separator line
-            if (cid >= ID_SEP_FIRST && cid <= ID_SEP_LAST) return (INT_PTR)hBrushSep;
+            HWND ctl = (HWND)lParam;
+            int cid = GetDlgCtrlID(ctl);
             SetBkMode((HDC)wParam, TRANSPARENT);
-            if (cid >= ID_SECTION_FIRST && cid <= ID_SECTION_LAST)
-                SetTextColor((HDC)wParam, RGB(120, 175, 235)); // Section header accent
-            else
-                SetTextColor((HDC)wParam, RGB(220, 220, 220)); // Light Text
-            return (INT_PTR)hBrushDark;
+            COLORREF fg = kUiLabel;
+            if (cid >= ID_SECTION_FIRST && cid <= ID_SECTION_LAST) fg = kUiText;   // Headings
+            else if (cid == ID_STATIC_FONT_NAME) fg = kUiText;
+            else if (cid == ID_STATIC_FXPOWER_VAL || cid == ID_STATIC_OPACITY_VAL ||
+                     cid == ID_STATIC_DURATION_VAL) fg = kUiTextDim;                  // Slider values
+            if (cid == ID_EDIT_TIME_FORMAT) { // Disabled edit: keep its field colour
+                SetTextColor((HDC)wParam, kUiTextDim);
+                SetBkColor((HDC)wParam, kUiField);
+                return (INT_PTR)hBrushEdit;
+            }
+            SetTextColor((HDC)wParam, fg);
+            return (INT_PTR)(OnCard(hwnd, ctl) ? hBrushCard : hBrushDark);
         }
 
         case WM_CTLCOLOREDIT:
-            SetTextColor((HDC)wParam, RGB(255, 255, 255)); // White Text
+            SetTextColor((HDC)wParam, kUiText);
             if (g_fmtInvalid && GetDlgCtrlID((HWND)lParam) == ID_EDIT_TIME_FORMAT) {
-                SetBkColor((HDC)wParam, RGB(110, 40, 40)); // Invalid format
+                SetBkColor((HDC)wParam, kUiBad); // Invalid format
                 return (INT_PTR)hBrushBad;
             }
-            SetBkColor((HDC)wParam, RGB(50, 50, 50)); // Dark Grey Background
+            SetBkColor((HDC)wParam, kUiField);
             return (INT_PTR)hBrushEdit;
 
         case WM_CTLCOLORLISTBOX: // Combo dropdown lists
-            SetTextColor((HDC)wParam, RGB(230, 230, 230));
-            SetBkColor((HDC)wParam, RGB(50, 50, 50));
+            SetTextColor((HDC)wParam, kUiText);
+            SetBkColor((HDC)wParam, kUiField);
             return (INT_PTR)hBrushEdit;
 
         case WM_NOTIFY: {
-            // Custom-draw the trackbars so they match the dark theme:
-            // flat grey channel + accent-blue thumb, no tick marks.
             LPNMHDR hdr = (LPNMHDR)lParam;
             if ((hdr->idFrom == ID_TRACK_ANIM_SPEED || hdr->idFrom == ID_TRACK_OPACITY ||
                  hdr->idFrom == ID_TRACK_FXPOWER) && hdr->code == NM_CUSTOMDRAW) {
                 LPNMCUSTOMDRAW cd = (LPNMCUSTOMDRAW)lParam;
-                if (cd->dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
-                if (cd->dwDrawStage == CDDS_ITEMPREPAINT) {
-                    if (cd->dwItemSpec == TBCD_CHANNEL) {
-                        HBRUSH hCh = CreateSolidBrush(RGB(85, 85, 85));
-                        RECT rc = cd->rc;
-                        // Slim the channel to a 4px bar, vertically centered
-                        int mid = (rc.top + rc.bottom) / 2;
-                        rc.top = mid - 2; rc.bottom = mid + 2;
-                        FillRect(cd->hdc, &rc, hCh);
-                        DeleteObject(hCh);
-                        return CDRF_SKIPDEFAULT;
-                    }
-                    if (cd->dwItemSpec == TBCD_THUMB) {
-                        HBRUSH hTh = CreateSolidBrush(RGB(0, 120, 215));
-                        HPEN hOldPen = (HPEN)SelectObject(cd->hdc, GetStockObject(NULL_PEN));
-                        HBRUSH hOldBr = (HBRUSH)SelectObject(cd->hdc, hTh);
-                        RoundRect(cd->hdc, cd->rc.left, cd->rc.top, cd->rc.right + 1, cd->rc.bottom + 1, 6, 6);
-                        SelectObject(cd->hdc, hOldBr);
-                        SelectObject(cd->hdc, hOldPen);
-                        DeleteObject(hTh);
-                        return CDRF_SKIPDEFAULT;
-                    }
-                    if (cd->dwItemSpec == TBCD_TICS) return CDRF_SKIPDEFAULT;
+                if (cd->dwDrawStage == CDDS_PREPAINT) {
+                    DrawSlider(cd);
+                    return CDRF_SKIPDEFAULT;
                 }
             }
             break;
@@ -2141,50 +2343,24 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
 
         case WM_DRAWITEM: {
             LPDRAWITEMSTRUCT pDIS = (LPDRAWITEMSTRUCT)lParam;
-            if (pDIS->CtlID == ID_BTN_SAVE) {
-                // Modern Blue Accent (lighter on hover, darker when pressed)
-                bool hover = (g_hoverBtn == pDIS->hwndItem);
-                COLORREF bg = (pDIS->itemState & ODS_SELECTED) ? RGB(0, 100, 180)
-                            : hover ? RGB(30, 140, 235) : RGB(0, 120, 215);
-                HBRUSH hBrush = CreateSolidBrush(bg);
-                FillRect(pDIS->hDC, &pDIS->rcItem, hBrush);
-                DeleteObject(hBrush);
-
-                // Text
-                SetBkMode(pDIS->hDC, TRANSPARENT);
-                SetTextColor(pDIS->hDC, RGB(255, 255, 255));
-                HFONT hOldFont = (HFONT)SelectObject(pDIS->hDC, hFontSegoe);
-                DrawText(pDIS->hDC, L(S_SAVE), -1, &pDIS->rcItem, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-                SelectObject(pDIS->hDC, hOldFont);
-                if (pDIS->itemState & ODS_FOCUS) {
-                    RECT rcF = pDIS->rcItem;
-                    InflateRect(&rcF, -3, -3);
-                    DrawFocusRect(pDIS->hDC, &rcF);
-                }
-                return TRUE;
-            }
-            if (pDIS->CtlID == ID_BTN_CANCEL) { DrawDarkButton(pDIS, L(S_CANCEL)); return TRUE; }
-            if (pDIS->CtlID == ID_BTN_RESET)  { DrawDarkButton(pDIS, L(S_DEFAULTS)); return TRUE; }
-            if (pDIS->CtlID == ID_BTN_ID_FONT){ DrawDarkButton(pDIS, L(S_CHOOSE)); return TRUE; }
-            if (pDIS->CtlID == ID_BTN_PRESET_SAVE) { DrawDarkButton(pDIS, L(S_SAVE_AS)); return TRUE; }
-            if (pDIS->CtlID == ID_BTN_PRESET_DEL)  { DrawDarkButton(pDIS, L(S_DELETE)); return TRUE; }
-            if (pDIS->CtlID == ID_BTN_EXPORT) { DrawDarkButton(pDIS, L(S_EXPORT_BTN)); return TRUE; }
-            if (pDIS->CtlID == ID_BTN_IMPORT) { DrawDarkButton(pDIS, L(S_IMPORT_BTN)); return TRUE; }
-            if (pDIS->CtlID == ID_BTN_TEXT_COLOR || pDIS->CtlID == ID_BTN_OUTLINE_COLOR) {
-                HBRUSH hBrush = CreateSolidBrush(pDIS->CtlID == ID_BTN_TEXT_COLOR ? tempTextColor : tempOutlineColor);
-                FillRect(pDIS->hDC, &pDIS->rcItem, hBrush);
-                DeleteObject(hBrush);
-
-                bool hover = (g_hoverBtn == pDIS->hwndItem);
-                HBRUSH hBorder = CreateSolidBrush(hover ? RGB(170, 170, 170) : RGB(100, 100, 100));
-                FrameRect(pDIS->hDC, &pDIS->rcItem, hBorder);
-                DeleteObject(hBorder);
-                return TRUE;
+            switch (pDIS->CtlID) {
+                case ID_BTN_SAVE:          DrawDarkButton(pDIS, L(S_SAVE), true); return TRUE;
+                case ID_BTN_CANCEL:        DrawDarkButton(pDIS, L(S_CANCEL)); return TRUE;
+                case ID_BTN_RESET:         DrawDarkButton(pDIS, L(S_DEFAULTS)); return TRUE;
+                case ID_BTN_ID_FONT:       DrawDarkButton(pDIS, L(S_CHOOSE)); return TRUE;
+                case ID_BTN_PRESET_SAVE:   DrawDarkButton(pDIS, L(S_SAVE_AS)); return TRUE;
+                case ID_BTN_PRESET_DEL:    DrawDarkButton(pDIS, L(S_DELETE)); return TRUE;
+                case ID_BTN_EXPORT:        DrawDarkButton(pDIS, L(S_EXPORT_BTN)); return TRUE;
+                case ID_BTN_IMPORT:        DrawDarkButton(pDIS, L(S_IMPORT_BTN)); return TRUE;
+                case ID_BTN_TEXT_COLOR:    DrawSwatch(pDIS, tempTextColor); return TRUE;
+                case ID_BTN_OUTLINE_COLOR: DrawSwatch(pDIS, tempOutlineColor); return TRUE;
+                case ID_CHK_STARTUP:       DrawToggle(pDIS); return TRUE;
             }
             break;
         }
 
         case WM_HSCROLL: {
+             InvalidateRect((HWND)lParam, NULL, TRUE); // Round thumb is wider than the stock one: no trails
              TCHAR valBuf[16];
              if ((HWND)lParam == GetDlgItem(hwnd, ID_TRACK_ANIM_SPEED)) {
                  int pos = SendMessage((HWND)lParam, TBM_GETPOS, 0, 0);
@@ -2207,6 +2383,12 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
 
         case WM_COMMAND: {
             int wmId = LOWORD(wParam);
+
+            // Field underline follows focus
+            if ((HIWORD(wParam) == EN_SETFOCUS || HIWORD(wParam) == EN_KILLFOCUS) && lParam) {
+                InvalidateField((HWND)lParam);
+                break;
+            }
 
             // Live preview: any edit field change applies immediately
             if (HIWORD(wParam) == EN_CHANGE && g_settingsReady &&
@@ -2339,9 +2521,15 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
                     ApplyLanguage(); // Before the redraw: day names follow it
                     ApplyPreview(hwnd);
                     SaveConfig();
-                    bool run = SendDlgItemMessage(hwnd, ID_CHK_STARTUP, BM_GETCHECK, 0, 0) == BST_CHECKED;
+                    bool run = GetWindowLongPtr(GetDlgItem(hwnd, ID_CHK_STARTUP), GWLP_USERDATA) != 0;
                     if (run != IsStartupEnabled()) SetStartup(run);
                     DestroyWindow(hwnd);
+                    break;
+                }
+                case ID_CHK_STARTUP: { // Click, Space, and each half of a double-click
+                    HWND t = GetDlgItem(hwnd, ID_CHK_STARTUP);
+                    SetWindowLongPtr(t, GWLP_USERDATA, !GetWindowLongPtr(t, GWLP_USERDATA));
+                    InvalidateRect(t, NULL, FALSE);
                     break;
                 }
                 case ID_BTN_PRESET_SAVE: {
@@ -2402,8 +2590,9 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
 
             if (newDlg != oldDlg) {
                 g_dlgDpi = newDlg;
-                HFONT hOldFont = hFontSegoe;
-                hFontSegoe = NULL; // SetModernFont recreates it at the new DPI
+                HFONT hOldFont = hFontSegoe, hOldHeader = hFontHeader;
+                hFontSegoe = NULL;  // SetModernFont / SetHeaderFont recreate
+                hFontHeader = NULL; // them at the new DPI
                 for (HWND c = GetWindow(hwnd, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
                     RECT rc;
                     GetWindowRect(c, &rc);
@@ -2417,11 +2606,13 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
                     // height it was created with.
                     TCHAR cls[16];
                     if (GetClassName(c, cls, 16) && lstrcmpi(cls, _T("ComboBox")) == 0) h = DS(220);
-                    if (hOldFont && (HFONT)SendMessage(c, WM_GETFONT, 0, 0) == hOldFont)
-                        SetModernFont(c);
+                    HFONT cf = (HFONT)SendMessage(c, WM_GETFONT, 0, 0);
+                    if (hOldFont && cf == hOldFont) SetModernFont(c);
+                    else if (hOldHeader && cf == hOldHeader) SetHeaderFont(c);
                     MoveWindow(c, x, y, w, h, FALSE);
                 }
                 if (hOldFont) DeleteObject(hOldFont);
+                if (hOldHeader) DeleteObject(hOldHeader);
             }
 
             RECT rcNeed = { 0, 0, DS(g_dlgClientW96), DS(g_dlgClientH96) };
@@ -2442,9 +2633,10 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             // DestroyWindow directly also release the GDI resources.
             if (hBrushDark) { DeleteObject(hBrushDark); hBrushDark = NULL; }
             if (hBrushEdit) { DeleteObject(hBrushEdit); hBrushEdit = NULL; }
-            if (hBrushSep)  { DeleteObject(hBrushSep);  hBrushSep = NULL; }
+            if (hBrushCard) { DeleteObject(hBrushCard); hBrushCard = NULL; }
             if (hBrushBad)  { DeleteObject(hBrushBad);  hBrushBad = NULL; }
             if (hFontSegoe) { DeleteObject(hFontSegoe); hFontSegoe = NULL; }
+            if (hFontHeader) { DeleteObject(hFontHeader); hFontHeader = NULL; }
             break;
     }
     return DefWindowProc(hwnd, uMsg, wParam, lParam);
@@ -2480,13 +2672,19 @@ void DoSettingsDialog(HWND parent) {
 
     // Hidden until laid out, so it never flashes at the placeholder spot
     HWND hDlg = CreateWindowEx(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, CLASS_NAME, L(S_TITLE),
-        WS_POPUP | WS_CAPTION | WS_SYSMENU,
+        WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN,
         area.left, area.top, 600, 480, parent, NULL, GetModuleHandle(NULL), NULL);
     if (!hDlg) { g_settingsOpen = false; return; }
     
     // Enable Dark Mode for Title Bar
     BOOL useDarkMode = TRUE;
     DwmSetWindowAttribute(hDlg, DWMWA_USE_IMMERSIVE_DARK_MODE, &useDarkMode, sizeof(useDarkMode));
+    // Windows 11: caption and border in the window's own colour, so "accent
+    // colour on title bars" does not paint a blue bar over it (10 ignores these)
+    COLORREF cap = kUiBg, capText = kUiText;
+    DwmSetWindowAttribute(hDlg, 35 /*DWMWA_CAPTION_COLOR*/, &cap, sizeof(cap));
+    DwmSetWindowAttribute(hDlg, 34 /*DWMWA_BORDER_COLOR*/, &cap, sizeof(cap));
+    DwmSetWindowAttribute(hDlg, 36 /*DWMWA_TEXT_COLOR*/, &capText, sizeof(capText));
     ShowWindow(hDlg, SW_SHOW); // After the dark caption is set: no white flash
     SetForegroundWindow(hDlg);
 
