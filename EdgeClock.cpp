@@ -147,6 +147,8 @@ namespace Config {
 
     // --- UI ---
     int language = 0;                // 0 = Auto (from OS), 1 = English, 2 = Thai
+    int uiTheme = 0;                 // Settings window: 0 = follow Windows, 1 = dark, 2 = light
+    int uiAccent = 0;                // 0 = Windows accent, 1..5 = kAccents
 
     // --- Menu Presets ---
     // Small is the default size, so a fresh install shows a ticked preset.
@@ -177,6 +179,8 @@ void SaveConfig() {
         RegSetValueEx(hKey, _T("Corner"), 0, REG_DWORD, (const BYTE*)&Config::corner, sizeof(int));
         RegSetValueEx(hKey, _T("MonitorIndex"), 0, REG_DWORD, (const BYTE*)&Config::monitorIndex, sizeof(int));
         RegSetValueEx(hKey, _T("Language"), 0, REG_DWORD, (const BYTE*)&Config::language, sizeof(int));
+        RegSetValueEx(hKey, _T("UiTheme"), 0, REG_DWORD, (const BYTE*)&Config::uiTheme, sizeof(int));
+        RegSetValueEx(hKey, _T("UiAccent"), 0, REG_DWORD, (const BYTE*)&Config::uiAccent, sizeof(int));
         RegCloseKey(hKey);
     }
 }
@@ -225,6 +229,8 @@ void ClampConfig() {
     if (Config::corner < 0 || Config::corner > 3) Config::corner = 0;
     if (Config::monitorIndex < 0 || Config::monitorIndex > 8) Config::monitorIndex = 0;
     if (Config::language < 0 || Config::language > 2) Config::language = 0;
+    if (Config::uiTheme < 0 || Config::uiTheme > 2) Config::uiTheme = 0;
+    if (Config::uiAccent < 0 || Config::uiAccent > 5) Config::uiAccent = 0;
     Config::fontName[31] = L'\0';
     Config::timeFormat[31] = L'\0';
     if (!IsValidTimeFormat(Config::timeFormat)) lstrcpyW(Config::timeFormat, Defaults::timeFormat);
@@ -273,6 +279,8 @@ void LoadConfig() {
         RegReadDword(hKey, _T("Corner"), &Config::corner);
         RegReadDword(hKey, _T("MonitorIndex"), &Config::monitorIndex);
         RegReadDword(hKey, _T("Language"), &Config::language);
+        RegReadDword(hKey, _T("UiTheme"), &Config::uiTheme);
+        RegReadDword(hKey, _T("UiAccent"), &Config::uiAccent);
 
         RegReadStr32(hKey, _T("FontName"), Config::fontName);
         RegReadStr32(hKey, _T("TimeFormat"), Config::timeFormat);
@@ -305,6 +313,9 @@ enum StrId {
     S_MON_MISSING,
     S_PRESET, S_SEC_GENERAL, S_DELETE, S_PRESET_HINT, S_MENU_PRESETS,
     S_EXPORT_BTN, S_IMPORT_BTN, S_SAVE_AS,
+    S_UI_THEME, S_THEME_SYS, S_THEME_DARK, S_THEME_LIGHT,
+    S_ACCENT, S_ACC_WIN, S_ACC_BLUE, S_ACC_TEAL, S_ACC_PURPLE, S_ACC_PINK, S_ACC_ORANGE,
+    S_CT_CLASSIC, S_CT_INK, S_CT_MINT, S_CT_SKY, S_CT_AMBER, S_CT_ROSE, S_CT_LAVENDER,
     S_COUNT
 };
 
@@ -328,7 +339,10 @@ static const WCHAR* kStrEN[S_COUNT] = {
     L"Could not write the settings file.",
     L"%s (not connected)",
     L"Preset", L"General", L"Delete", L"Preset name", L"Presets",
-    L"Export…", L"Import…", L"Save as"
+    L"Export…", L"Import…", L"Save as",
+    L"Theme", L"Follow Windows", L"Dark", L"Light",
+    L"Accent", L"Windows accent", L"Blue", L"Teal", L"Purple", L"Pink", L"Orange",
+    L"Classic", L"Ink", L"Mint", L"Sky", L"Amber", L"Rose", L"Lavender"
 };
 
 static const WCHAR* kStrTH[S_COUNT] = {
@@ -351,7 +365,10 @@ static const WCHAR* kStrTH[S_COUNT] = {
     L"เขียนไฟล์ตั้งค่าไม่ได้",
     L"%s (ไม่ได้เชื่อมต่อ)",
     L"พรีเซ็ต", L"ทั่วไป", L"ลบ", L"ชื่อพรีเซ็ต", L"พรีเซ็ต",
-    L"ส่งออก…", L"นำเข้า…", L"บันทึกเป็น"
+    L"ส่งออก…", L"นำเข้า…", L"บันทึกเป็น",
+    L"ธีม", L"ตาม Windows", L"มืด", L"สว่าง",
+    L"สีเน้น", L"สีของ Windows", L"ฟ้า", L"เขียวน้ำทะเล", L"ม่วง", L"ชมพู", L"ส้ม",
+    L"คลาสสิก", L"หมึก", L"มินต์", L"ฟ้าใส", L"อำพัน", L"กุหลาบ", L"ลาเวนเดอร์"
 };
 
 static const WCHAR** g_str = kStrEN;
@@ -425,6 +442,9 @@ inline const WCHAR* L(int id) { return g_str[id]; }
 #define ID_COMBO_LANG 3029
 #define ID_BTN_EXPORT 3030
 #define ID_BTN_IMPORT 3031
+#define ID_COMBO_UI_THEME 3032
+#define ID_COMBO_ACCENT 3033
+#define ID_COMBO_CLOCK_THEME 3034
 
 // Group headings (semibold, brightest text) take ids from this range.
 #define ID_SECTION_FIRST 3100
@@ -1153,8 +1173,9 @@ void SetStartup(bool enable) {
 static const WCHAR kSettingsHeader[] = L"EdgeClockSettings=1";
 
 // Config as "key=value" lines under kSettingsHeader: the export file body
-// and the data of a stored preset. Presets leave Language out: picking a
-// clock look should not switch the UI language.
+// and the data of a stored preset. Presets leave the app's own preferences
+// out (Language, Settings theme and accent): picking a clock look should not
+// switch the UI language or restyle the Settings window.
 void FormatSettings(WCHAR* body, size_t cap, bool withLanguage) {
     int n = _snwprintf(body, cap,
         L"%s\r\n"
@@ -1169,7 +1190,8 @@ void FormatSettings(WCHAR* body, size_t cap, bool withLanguage) {
         Config::animDuration, Config::opacity, Config::effectMode, Config::fontWeight,
         Config::fxIntensity, Config::corner, Config::monitorIndex);
     if (withLanguage && n > 0 && (size_t)n < cap)
-        _snwprintf(body + n, cap - n, L"Language=%d\r\n", Config::language);
+        _snwprintf(body + n, cap - n, L"Language=%d\r\nUiTheme=%d\r\nUiAccent=%d\r\n",
+                   Config::language, Config::uiTheme, Config::uiAccent);
     body[cap - 1] = L'\0';
 }
 
@@ -1241,6 +1263,8 @@ bool ParseSettings(WCHAR* p, bool withLanguage) {
             else if (!wcscmp(key, L"Corner"))       Config::corner = _wtoi(val);
             else if (!wcscmp(key, L"MonitorIndex")) Config::monitorIndex = _wtoi(val);
             else if (withLanguage && !wcscmp(key, L"Language")) Config::language = _wtoi(val);
+            else if (withLanguage && !wcscmp(key, L"UiTheme"))  Config::uiTheme = _wtoi(val);
+            else if (withLanguage && !wcscmp(key, L"UiAccent")) Config::uiAccent = _wtoi(val);
         }
 
         if (!eol) break;
@@ -1409,7 +1433,7 @@ HWND hColorBtn1, hColorBtn2;
 struct ConfigSnapshot {
     float fontSize, outlineWidth, offsetX, offsetY;
     int animDuration, opacity, effectMode;
-    int fontWeight, fxIntensity, corner, monitorIndex, language;
+    int fontWeight, fxIntensity, corner, monitorIndex, language, uiTheme, uiAccent;
     COLORREF textColor, outlineColor;
     WCHAR fontName[32];
     WCHAR timeFormat[32];
@@ -1524,6 +1548,8 @@ void RevertPreview(HWND hwnd) {
     Config::corner = g_cfgSnapshot.corner;
     Config::monitorIndex = g_cfgSnapshot.monitorIndex;
     Config::language = g_cfgSnapshot.language; // Only Import changes it before Save
+    Config::uiTheme = g_cfgSnapshot.uiTheme;   // Previewed on the dialog itself
+    Config::uiAccent = g_cfgSnapshot.uiAccent;
     Config::textColor = g_cfgSnapshot.textColor;
     Config::outlineColor = g_cfgSnapshot.outlineColor;
     lstrcpyW(Config::fontName, g_cfgSnapshot.fontName);
@@ -1536,20 +1562,89 @@ void RevertPreview(HWND hwnd) {
     }
 }
 
-// --- Settings palette (Windows 11 dark) --------------------------------------
-// Groups sit on rounded cards a step lighter than the window; inputs are a step
-// lighter again. One accent (the Win11 dark-theme light blue) marks the primary
-// button, focus, slider fill and an "on" switch.
-const COLORREF kUiBg        = RGB(32, 32, 32);
-const COLORREF kUiCard      = RGB(43, 43, 43);
-const COLORREF kUiCardLine  = RGB(54, 54, 54);
-const COLORREF kUiField     = RGB(56, 56, 56);
-const COLORREF kUiFieldLine = RGB(68, 68, 68);
-const COLORREF kUiAccent    = RGB(76, 194, 255);
-const COLORREF kUiBad       = RGB(110, 40, 40);
-const COLORREF kUiText      = RGB(235, 235, 235);
-const COLORREF kUiLabel     = RGB(205, 205, 205);
-const COLORREF kUiTextDim   = RGB(150, 150, 150);
+// --- Settings palette ---------------------------------------------------------
+// Windows 11 dark or light. Groups sit on rounded cards a step off the window
+// colour; inputs a step further. One accent marks the primary button, focus,
+// slider fill and an "on" switch. Every colour the dialog paints comes from
+// here: FillPalette() is the only place that sets them.
+struct UiPalette {
+    COLORREF bg, card, cardLine, field, fieldLine, under;
+    COLORREF text, label, dim, bad;
+    COLORREF btn, btnHover, btnPress, btnLine, btnPressText;
+    COLORREF frame, frameHover, toggleOff, track, thumb, thumbEdge, focus;
+    COLORREF accent, accentHover, accentPress, onAccent;
+    bool dark;
+} g_ui;
+
+// Fixed accents, each as {dark theme, light theme}: the light-theme shade is
+// darker so it keeps contrast on a light window (as Windows does).
+const COLORREF kAccents[5][2] = {
+    { RGB(76, 194, 255),  RGB(0, 95, 184) },   // Blue (the Windows 11 default)
+    { RGB(64, 220, 190),  RGB(0, 120, 104) },  // Teal
+    { RGB(183, 156, 255), RGB(107, 63, 196) }, // Purple
+    { RGB(255, 138, 180), RGB(191, 0, 92) },   // Pink
+    { RGB(255, 180, 80),  RGB(176, 84, 0) },   // Orange
+};
+
+bool SystemUsesDarkApps() {
+    DWORD v = 1, sz = sizeof(v);
+    RegGetValue(HKEY_CURRENT_USER, _T("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+                _T("AppsUseLightTheme"), RRF_RT_REG_DWORD, NULL, &v, &sz);
+    return v == 0;
+}
+
+// The user's Windows accent in the shade Windows itself uses for this theme:
+// AccentPalette holds 8 RGBA shades, light-to-dark; dark apps use Light2 (1),
+// light apps Dark1 (4). Missing (older Windows): the default blue.
+COLORREF WindowsAccent(bool dark) {
+    BYTE p[32];
+    DWORD sz = sizeof(p);
+    if (RegGetValue(HKEY_CURRENT_USER, _T("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent"),
+                    _T("AccentPalette"), RRF_RT_REG_BINARY, NULL, p, &sz) == ERROR_SUCCESS && sz == sizeof(p)) {
+        int i = dark ? 1 : 4;
+        return RGB(p[i * 4], p[i * 4 + 1], p[i * 4 + 2]);
+    }
+    return kAccents[0][dark ? 0 : 1];
+}
+
+// a + (b - a) * t, per channel
+COLORREF MixColor(COLORREF a, COLORREF b, float t) {
+    return RGB(GetRValue(a) + (int)((GetRValue(b) - GetRValue(a)) * t),
+               GetGValue(a) + (int)((GetGValue(b) - GetGValue(a)) * t),
+               GetBValue(a) + (int)((GetBValue(b) - GetBValue(a)) * t));
+}
+
+void FillPalette() {
+    bool dark = Config::uiTheme == 1 || (Config::uiTheme == 0 && SystemUsesDarkApps());
+    UiPalette& u = g_ui;
+    u.dark = dark;
+    if (dark) {
+        u.bg = RGB(32, 32, 32);      u.card = RGB(43, 43, 43);    u.cardLine = RGB(54, 54, 54);
+        u.field = RGB(56, 56, 56);   u.fieldLine = RGB(68, 68, 68); u.under = RGB(120, 120, 120);
+        u.text = RGB(235, 235, 235); u.label = RGB(205, 205, 205); u.dim = RGB(150, 150, 150);
+        u.bad = RGB(110, 40, 40);
+        u.btn = RGB(59, 59, 59);     u.btnHover = RGB(68, 68, 68); u.btnPress = RGB(50, 50, 50);
+        u.btnLine = RGB(74, 74, 74); u.btnPressText = RGB(200, 200, 200);
+        u.frame = RGB(90, 90, 90);   u.frameHover = RGB(170, 170, 170); u.toggleOff = RGB(205, 205, 205);
+        u.track = RGB(95, 95, 95);   u.thumb = RGB(69, 69, 69);   u.thumbEdge = RGB(82, 82, 82);
+        u.focus = RGB(255, 255, 255);
+    } else {
+        u.bg = RGB(243, 243, 243);   u.card = RGB(251, 251, 251); u.cardLine = RGB(229, 229, 229);
+        u.field = RGB(255, 255, 255); u.fieldLine = RGB(222, 222, 222); u.under = RGB(140, 140, 140);
+        u.text = RGB(27, 27, 27);    u.label = RGB(64, 64, 64);   u.dim = RGB(110, 110, 110);
+        u.bad = RGB(253, 215, 215);
+        u.btn = RGB(255, 255, 255);  u.btnHover = RGB(246, 246, 246); u.btnPress = RGB(240, 240, 240);
+        u.btnLine = RGB(214, 214, 214); u.btnPressText = RGB(90, 90, 90);
+        u.frame = RGB(190, 190, 190); u.frameHover = RGB(120, 120, 120); u.toggleOff = RGB(95, 95, 95);
+        u.track = RGB(196, 196, 196); u.thumb = RGB(255, 255, 255); u.thumbEdge = RGB(208, 208, 208);
+        u.focus = RGB(0, 0, 0);
+    }
+    u.accent = Config::uiAccent ? kAccents[Config::uiAccent - 1][dark ? 0 : 1] : WindowsAccent(dark);
+    u.accentHover = MixColor(u.accent, RGB(255, 255, 255), dark ? 0.15f : 0.12f);
+    u.accentPress = dark ? MixColor(u.accent, RGB(0, 0, 0), 0.15f) : MixColor(u.accent, RGB(255, 255, 255), 0.22f);
+    int lum = (GetRValue(u.accent) * 299 + GetGValue(u.accent) * 587 + GetBValue(u.accent) * 114) / 1000;
+    u.onAccent = lum > 150 ? RGB(0, 0, 0) : RGB(255, 255, 255);
+}
 
 HBRUSH hBrushDark = NULL;
 HBRUSH hBrushCard = NULL;
@@ -1585,14 +1680,14 @@ int QueryDpi(HWND hwnd) {
 
 inline int DS(int v) { return MulDiv(v, g_dlgDpi, 96); }
 
-// The finished layout is ~600x560 logical units (window, caption included). At very high scaling (250%+)
+// The finished layout is ~600x600 logical units (window, caption included). At very high scaling (250%+)
 // that would not fit the work area and the button row would fall off the
 // bottom, so the layout scale is capped to what fits on the given monitor.
 int CapDlgDpi(int dpi, HMONITOR hMon) {
     MONITORINFO mi;
     mi.cbSize = sizeof(mi);
     if (GetMonitorInfo(hMon, &mi)) {
-        int maxByH = MulDiv(96, mi.rcWork.bottom - mi.rcWork.top, 560);
+        int maxByH = MulDiv(96, mi.rcWork.bottom - mi.rcWork.top, 600);
         int maxByW = MulDiv(96, mi.rcWork.right - mi.rcWork.left, 600);
         int cap = maxByH < maxByW ? maxByH : maxByW;
         if (cap >= 96 && dpi > cap) return cap;
@@ -1724,7 +1819,7 @@ void FocusRing(Graphics& g, RECT rc, float rad) {
             (REAL)(rc.right - rc.left - 1), (REAL)(rc.bottom - rc.top - 1));
     GraphicsPath path;
     AddRoundRect(path, r, rad);
-    Pen pen(Color(255, 255, 255, 255), 1.5f);
+    Pen pen(GpColor(g_ui.focus), 1.5f);
     g.DrawPath(&pen, &path);
 }
 
@@ -1736,7 +1831,7 @@ void PaintSettingsBackground(HWND hwnd, HDC hdc) {
     FillRect(hdc, &rc, hBrushDark);
     Graphics g(hdc);
     g.SetSmoothingMode(SmoothingModeAntiAlias);
-    for (int i = 0; i < g_nCards; ++i) RoundFill(g, CardRect(i), (float)DS(8), kUiCard, kUiCardLine);
+    for (int i = 0; i < g_nCards; ++i) RoundFill(g, CardRect(i), (float)DS(8), g_ui.card, g_ui.cardLine);
 
     HWND focus = GetFocus();
     for (HWND c = GetWindow(hwnd, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
@@ -1744,10 +1839,10 @@ void PaintSettingsBackground(HWND hwnd, HDC hdc) {
         if (!GetClassName(c, cls, 8) || lstrcmpi(cls, _T("Edit")) != 0) continue;
         RECT f = FieldRect(hwnd, c);
         bool bad = g_fmtInvalid && GetDlgCtrlID(c) == ID_EDIT_TIME_FORMAT;
-        RoundFill(g, f, (float)DS(4), bad ? kUiBad : kUiField, kUiFieldLine);
+        RoundFill(g, f, (float)DS(4), bad ? g_ui.bad : g_ui.field, g_ui.fieldLine);
         bool foc = (c == focus);
         REAL t = foc ? (REAL)DS(2) : 1.0f;
-        SolidBrush line(GpColor(foc ? kUiAccent : RGB(120, 120, 120)));
+        SolidBrush line(GpColor(foc ? g_ui.accent : g_ui.under));
         g.FillRectangle(&line, (REAL)(f.left + DS(3)), (REAL)f.bottom - t,
                         (REAL)(f.right - f.left - DS(6)), t);
     }
@@ -1796,11 +1891,11 @@ void DrawDarkButton(LPDRAWITEMSTRUCT pDIS, LPCTSTR text, bool primary = false) {
 
     COLORREF fill, line;
     if (primary) {
-        fill = pressed ? RGB(66, 166, 220) : hover ? RGB(110, 208, 255) : kUiAccent;
+        fill = pressed ? g_ui.accentPress : hover ? g_ui.accentHover : g_ui.accent;
         line = fill;
     } else {
-        fill = pressed ? RGB(50, 50, 50) : hover ? RGB(68, 68, 68) : RGB(59, 59, 59);
-        line = RGB(74, 74, 74);
+        fill = pressed ? g_ui.btnPress : hover ? g_ui.btnHover : g_ui.btn;
+        line = g_ui.btnLine;
     }
     {
         Graphics g(hdc);
@@ -1809,7 +1904,7 @@ void DrawDarkButton(LPDRAWITEMSTRUCT pDIS, LPCTSTR text, bool primary = false) {
         if (ShowFocus(pDIS)) FocusRing(g, pDIS->rcItem, (float)DS(5));
     }
     SetBkMode(hdc, TRANSPARENT);
-    SetTextColor(hdc, primary ? RGB(0, 0, 0) : pressed ? RGB(200, 200, 200) : kUiText);
+    SetTextColor(hdc, primary ? g_ui.onAccent : pressed ? g_ui.btnPressText : g_ui.text);
     HFONT hOldFont = (HFONT)SelectObject(hdc, hFontSegoe);
     RECT rcT = pDIS->rcItem;
     DrawText(hdc, text, -1, &rcT, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -1822,7 +1917,7 @@ void DrawSwatch(LPDRAWITEMSTRUCT pDIS, COLORREF color) {
     bool hover = (g_hoverBtn == pDIS->hwndItem);
     Graphics g(pDIS->hDC);
     g.SetSmoothingMode(SmoothingModeAntiAlias);
-    RoundFill(g, pDIS->rcItem, (float)DS(4), color, hover ? RGB(170, 170, 170) : RGB(90, 90, 90));
+    RoundFill(g, pDIS->rcItem, (float)DS(4), color, hover ? g_ui.frameHover : g_ui.frame);
     if (ShowFocus(pDIS)) FocusRing(g, pDIS->rcItem, (float)DS(4));
 }
 
@@ -1837,15 +1932,15 @@ void DrawToggle(LPDRAWITEMSTRUCT pDIS) {
     g.SetSmoothingMode(SmoothingModeAntiAlias);
     float h = (float)(rc.bottom - rc.top);
     if (on) {
-        COLORREF a = hover ? RGB(110, 208, 255) : kUiAccent;
+        COLORREF a = hover ? g_ui.accentHover : g_ui.accent;
         RoundFill(g, rc, h / 2, a, a);
     } else {
-        RoundFill(g, rc, h / 2, hover ? RGB(52, 52, 52) : kUiCard, RGB(200, 200, 200));
+        RoundFill(g, rc, h / 2, hover ? g_ui.btnHover : g_ui.card, g_ui.toggleOff);
     }
     float d = h * (hover ? 0.62f : 0.52f);
     float cy = rc.top + h / 2;
     float cx = on ? rc.right - h / 2 : rc.left + h / 2;
-    SolidBrush knob(on ? Color(255, 0, 0, 0) : Color(255, 205, 205, 205));
+    SolidBrush knob(GpColor(on ? g_ui.onAccent : g_ui.toggleOff));
     g.FillEllipse(&knob, cx - d / 2, cy - d / 2, d, d);
     if (ShowFocus(pDIS)) FocusRing(g, pDIS->rcItem, (float)(pDIS->rcItem.bottom - pDIS->rcItem.top) / 2);
 }
@@ -1866,20 +1961,67 @@ void DrawSlider(LPNMCUSTOMDRAW cd) {
     GraphicsPath full, done;
     AddRoundRect(full, RectF(left, mid - tk / 2, right - left, tk), tk / 2);
     AddRoundRect(done, RectF(left, mid - tk / 2, cx - left, tk), tk / 2);
-    SolidBrush rest(Color(255, 95, 95, 95)), fill(GpColor(kUiAccent));
+    SolidBrush rest(GpColor(g_ui.track)), fill(GpColor(g_ui.accent));
     g.FillPath(&rest, &full);
     if (cx - left >= tk) g.FillPath(&fill, &done);
     REAL od = (REAL)DS(20), id = (REAL)DS(11);
-    SolidBrush ring(Color(255, 69, 69, 69));
+    SolidBrush ring(GpColor(g_ui.thumb));
     g.FillEllipse(&ring, cx - od / 2, mid - od / 2, od, od);
-    Pen edge(Color(255, 82, 82, 82), 1.0f);
+    Pen edge(GpColor(g_ui.thumbEdge), 1.0f);
     g.DrawEllipse(&edge, cx - od / 2 + 0.5f, mid - od / 2 + 0.5f, od - 1, od - 1);
     g.FillEllipse(&fill, cx - id / 2, mid - id / 2, id, id);
     bool cues = !(SendMessage(tb, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS);
     if (GetFocus() == tb && cues) {
-        Pen focusPen(Color(255, 255, 255, 255), 1.5f);
+        Pen focusPen(GpColor(g_ui.focus), 1.5f);
         g.DrawEllipse(&focusPen, cx - od / 2 + 0.75f, mid - od / 2 + 0.75f, od - 1.5f, od - 1.5f);
     }
+}
+
+// --- Clock colour themes: text + effect colour pairs ---
+// Labels are S_CT_CLASSIC + i. The combo's last entry is "Custom", shown when
+// the colours match none of these (picked by hand, or from a preset).
+const COLORREF kClockThemes[][2] = {
+    { RGB(255, 255, 255), RGB(0, 0, 0) },      // Classic
+    { RGB(30, 30, 30),    RGB(255, 255, 255) }, // Ink
+    { RGB(170, 255, 215), RGB(0, 70, 50) },    // Mint
+    { RGB(150, 215, 255), RGB(0, 45, 90) },    // Sky
+    { RGB(255, 205, 110), RGB(80, 40, 0) },    // Amber
+    { RGB(255, 175, 200), RGB(90, 10, 40) },   // Rose
+    { RGB(205, 185, 255), RGB(45, 25, 90) },   // Lavender
+};
+const int kNumClockThemes = (int)(sizeof(kClockThemes) / sizeof(kClockThemes[0]));
+
+int MatchClockTheme(COLORREF text, COLORREF fx) {
+    for (int i = 0; i < kNumClockThemes; ++i)
+        if (kClockThemes[i][0] == text && kClockThemes[i][1] == fx) return i;
+    return kNumClockThemes;
+}
+
+// (Re)applies g_ui to the open dialog: brushes, combo themes, title bar, and
+// a full repaint. Run at creation and whenever Theme/Accent change, or
+// Windows' own theme or accent changes while the dialog is open.
+void ApplyUiTheme(HWND dlg) {
+    FillPalette();
+    HBRUSH* brushes[] = { &hBrushDark, &hBrushCard, &hBrushEdit, &hBrushBad };
+    COLORREF colors[] = { g_ui.bg, g_ui.card, g_ui.field, g_ui.bad };
+    for (int i = 0; i < 4; ++i) {
+        if (*brushes[i]) DeleteObject(*brushes[i]);
+        *brushes[i] = CreateSolidBrush(colors[i]);
+    }
+    for (HWND c = GetWindow(dlg, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
+        TCHAR cls[16];
+        if (GetClassName(c, cls, 16) && lstrcmpi(cls, _T("ComboBox")) == 0)
+            SetWindowTheme(c, g_ui.dark ? L"DarkMode_CFD" : NULL, NULL);
+    }
+    BOOL darkCaption = g_ui.dark;
+    DwmSetWindowAttribute(dlg, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkCaption, sizeof(darkCaption));
+    // Windows 11: caption and border in the window's own colour, so "accent
+    // colour on title bars" does not paint a bar over it (10 ignores these)
+    COLORREF cap = g_ui.bg, capText = g_ui.text;
+    DwmSetWindowAttribute(dlg, 35 /*DWMWA_CAPTION_COLOR*/, &cap, sizeof(cap));
+    DwmSetWindowAttribute(dlg, 34 /*DWMWA_BORDER_COLOR*/, &cap, sizeof(cap));
+    DwmSetWindowAttribute(dlg, 36 /*DWMWA_TEXT_COLOR*/, &capText, sizeof(capText));
+    RedrawWindow(dlg, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
 }
 
 // --- Time format presets shown in the Settings combo ---
@@ -1949,6 +2091,9 @@ void LoadControls(HWND hwnd) {
     SendDlgItemMessage(hwnd, ID_COMBO_EFFECT, CB_SETCURSEL, Config::effectMode, 0);
     SendDlgItemMessage(hwnd, ID_COMBO_CORNER, CB_SETCURSEL, Config::corner, 0);
     SendDlgItemMessage(hwnd, ID_COMBO_LANG, CB_SETCURSEL, Config::language, 0);
+    SendDlgItemMessage(hwnd, ID_COMBO_UI_THEME, CB_SETCURSEL, Config::uiTheme, 0);
+    SendDlgItemMessage(hwnd, ID_COMBO_ACCENT, CB_SETCURSEL, Config::uiAccent, 0);
+    SendDlgItemMessage(hwnd, ID_COMBO_CLOCK_THEME, CB_SETCURSEL, MatchClockTheme(tempTextColor, tempOutlineColor), 0);
 
     int fmtSel = MatchFormatPreset(Config::timeFormat);
     SendDlgItemMessage(hwnd, ID_COMBO_FORMAT, CB_SETCURSEL, fmtSel, 0);
@@ -2017,16 +2162,14 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             g_cfgSnapshot.corner = Config::corner;
             g_cfgSnapshot.monitorIndex = Config::monitorIndex;
             g_cfgSnapshot.language = Config::language;
+            g_cfgSnapshot.uiTheme = Config::uiTheme;
+            g_cfgSnapshot.uiAccent = Config::uiAccent;
             g_cfgSnapshot.textColor = Config::textColor;
             g_cfgSnapshot.outlineColor = Config::outlineColor;
             lstrcpyW(g_cfgSnapshot.fontName, Config::fontName);
             lstrcpyW(g_cfgSnapshot.timeFormat, Config::timeFormat);
 
             GdiplusEnsure(); // Cards, fields and buttons are drawn antialiased with GDI+
-            hBrushDark = CreateSolidBrush(kUiBg);
-            hBrushCard = CreateSolidBrush(kUiCard);
-            hBrushEdit = CreateSolidBrush(kUiField);
-            hBrushBad  = CreateSolidBrush(kUiBad);
             g_fmtInvalid = false;
             g_nCards = 0;
 
@@ -2074,7 +2217,6 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             // Editable: pick a name to load it, or type one and "Save as".
             HWND hPreset = StyleControl(MK(_T("COMBOBOX"), _T(""),
                 WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, LCX, y, 130, 220, ID_COMBO_PRESET));
-            SetWindowTheme(hPreset, L"DarkMode_CFD", NULL);
             SendMessage(hPreset, CB_LIMITTEXT, 31, 0);
             SendMessage(hPreset, CB_SETCUEBANNER, 0, (LPARAM)L(S_PRESET_HINT));
             FillPresetCombo(hPreset);
@@ -2104,19 +2246,20 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             EDIT(LCX, y, 52, ID_EDIT_FONT_SIZE);
             LABEL(L(S_WEIGHT), LCX + 58, y, 48);
             HWND hWeight = COMBO(LCX + 108, y, 68, ID_COMBO_WEIGHT);
-            SetWindowTheme(hWeight, L"DarkMode_CFD", NULL);
             for (int i = 0; i < 4; ++i) SendMessage(hWeight, CB_ADDSTRING, 0, (LPARAM)L(S_W_REGULAR + i));
 
             y += GAP;
             // Text colour
             LABEL(L(S_TEXT_COLOR), LX, y, LLW);
             hColorBtn1 = ODBTN(_T(""), LCX, y, 52, H, ID_BTN_TEXT_COLOR);
+            HWND hTheme = COMBO(LCX + 58, y, LCW - 58, ID_COMBO_CLOCK_THEME);
+            for (int i = 0; i < kNumClockThemes; ++i) SendMessage(hTheme, CB_ADDSTRING, 0, (LPARAM)L(S_CT_CLASSIC + i));
+            SendMessage(hTheme, CB_ADDSTRING, 0, (LPARAM)L(S_CUSTOM));
 
             y += GAP;
             // Time format preset
             LABEL(L(S_FORMAT), LX, y, LLW);
             HWND hFmtCombo = COMBO(LCX, y, LCW, ID_COMBO_FORMAT);
-            SetWindowTheme(hFmtCombo, L"DarkMode_CFD", NULL);
             for (int i = 0; i < kNumFormatPresets; ++i)
                 SendMessage(hFmtCombo, CB_ADDSTRING, 0, (LPARAM)L(S_FMT_24 + i));
             SendMessage(hFmtCombo, CB_ADDSTRING, 0, (LPARAM)L(S_CUSTOM_OPT));
@@ -2139,7 +2282,6 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
 
             LABEL(L(S_EFFECT), LX, y, LLW);
             HWND hFx = COMBO(LCX, y, LCW, ID_COMBO_EFFECT);
-            SetWindowTheme(hFx, L"DarkMode_CFD", NULL);
             for (int i = 0; i < 4; ++i) SendMessage(hFx, CB_ADDSTRING, 0, (LPARAM)L(S_FX_OUTLINE + i));
 
             y += GAP;
@@ -2175,13 +2317,11 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
 
             LABEL(L(S_CORNER), RX, y, RLW);
             HWND hCorner = COMBO(RCX, y, RCW, ID_COMBO_CORNER);
-            SetWindowTheme(hCorner, L"DarkMode_CFD", NULL);
             for (int i = 0; i < 4; ++i) SendMessage(hCorner, CB_ADDSTRING, 0, (LPARAM)L(S_CNR_BR + i));
 
             y += GAP;
             LABEL(L(S_MONITOR), RX, y, RLW);
             HWND hMonCombo = COMBO(RCX, y, RCW, ID_COMBO_MONITOR);
-            SetWindowTheme(hMonCombo, L"DarkMode_CFD", NULL);
             // Each entry carries its monitor number as item data, so the list
             // can hold a saved monitor that is unplugged right now. Showing
             // "Auto" for it instead meant pressing Save quietly forgot the
@@ -2240,8 +2380,17 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             y += GAP;
             LABEL(L(S_MENU_LANG), RX, y, RLW);
             HWND hLang = COMBO(RCX, y, RCW, ID_COMBO_LANG);
-            SetWindowTheme(hLang, L"DarkMode_CFD", NULL);
             for (int i = 0; i < 3; ++i) SendMessage(hLang, CB_ADDSTRING, 0, (LPARAM)L(S_LANG_AUTO + i));
+
+            y += GAP;
+            LABEL(L(S_UI_THEME), RX, y, RLW);
+            HWND hUiTheme = COMBO(RCX, y, RCW, ID_COMBO_UI_THEME);
+            for (int i = 0; i < 3; ++i) SendMessage(hUiTheme, CB_ADDSTRING, 0, (LPARAM)L(S_THEME_SYS + i));
+
+            y += GAP;
+            LABEL(L(S_ACCENT), RX, y, RLW);
+            HWND hAccent = COMBO(RCX, y, RCW, ID_COMBO_ACCENT);
+            for (int i = 0; i < 6; ++i) SendMessage(hAccent, CB_ADDSTRING, 0, (LPARAM)L(S_ACC_WIN + i));
             y += H + PADY;
             AddCard(RCARD, cardTop, RCARDW, y - cardTop);
 
@@ -2286,6 +2435,7 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             if (py < area.top) py = area.top;
             SetWindowPos(hwnd, NULL, px, py, wndW, wndH, SWP_NOZORDER | SWP_NOACTIVATE);
 
+            ApplyUiTheme(hwnd); // Brushes, combo themes, title bar
             LoadControls(hwnd); // Also enables live preview from here on
             break;
         }
@@ -2300,14 +2450,14 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             HWND ctl = (HWND)lParam;
             int cid = GetDlgCtrlID(ctl);
             SetBkMode((HDC)wParam, TRANSPARENT);
-            COLORREF fg = kUiLabel;
-            if (cid >= ID_SECTION_FIRST && cid <= ID_SECTION_LAST) fg = kUiText;   // Headings
-            else if (cid == ID_STATIC_FONT_NAME) fg = kUiText;
+            COLORREF fg = g_ui.label;
+            if (cid >= ID_SECTION_FIRST && cid <= ID_SECTION_LAST) fg = g_ui.text;   // Headings
+            else if (cid == ID_STATIC_FONT_NAME) fg = g_ui.text;
             else if (cid == ID_STATIC_FXPOWER_VAL || cid == ID_STATIC_OPACITY_VAL ||
-                     cid == ID_STATIC_DURATION_VAL) fg = kUiTextDim;                  // Slider values
+                     cid == ID_STATIC_DURATION_VAL) fg = g_ui.dim;                  // Slider values
             if (cid == ID_EDIT_TIME_FORMAT) { // Disabled edit: keep its field colour
-                SetTextColor((HDC)wParam, kUiTextDim);
-                SetBkColor((HDC)wParam, kUiField);
+                SetTextColor((HDC)wParam, g_ui.dim);
+                SetBkColor((HDC)wParam, g_ui.field);
                 return (INT_PTR)hBrushEdit;
             }
             SetTextColor((HDC)wParam, fg);
@@ -2315,17 +2465,17 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
         }
 
         case WM_CTLCOLOREDIT:
-            SetTextColor((HDC)wParam, kUiText);
+            SetTextColor((HDC)wParam, g_ui.text);
             if (g_fmtInvalid && GetDlgCtrlID((HWND)lParam) == ID_EDIT_TIME_FORMAT) {
-                SetBkColor((HDC)wParam, kUiBad); // Invalid format
+                SetBkColor((HDC)wParam, g_ui.bad); // Invalid format
                 return (INT_PTR)hBrushBad;
             }
-            SetBkColor((HDC)wParam, kUiField);
+            SetBkColor((HDC)wParam, g_ui.field);
             return (INT_PTR)hBrushEdit;
 
         case WM_CTLCOLORLISTBOX: // Combo dropdown lists
-            SetTextColor((HDC)wParam, kUiText);
-            SetBkColor((HDC)wParam, kUiField);
+            SetTextColor((HDC)wParam, g_ui.text);
+            SetBkColor((HDC)wParam, g_ui.field);
             return (INT_PTR)hBrushEdit;
 
         case WM_NOTIFY: {
@@ -2403,6 +2553,26 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
                 (wmId == ID_COMBO_EFFECT || wmId == ID_COMBO_WEIGHT ||
                  wmId == ID_COMBO_CORNER || wmId == ID_COMBO_MONITOR)) {
                 if (g_settingsReady) ApplyPreview(hwnd);
+                break;
+            }
+
+            // Theme and accent restyle this window at once; Cancel reverts them
+            if (HIWORD(wParam) == CBN_SELCHANGE && (wmId == ID_COMBO_UI_THEME || wmId == ID_COMBO_ACCENT)) {
+                int sel = (int)SendMessage((HWND)lParam, CB_GETCURSEL, 0, 0);
+                if (sel >= 0) (wmId == ID_COMBO_UI_THEME ? Config::uiTheme : Config::uiAccent) = sel;
+                ApplyUiTheme(hwnd);
+                break;
+            }
+
+            if (HIWORD(wParam) == CBN_SELCHANGE && wmId == ID_COMBO_CLOCK_THEME) {
+                int sel = (int)SendMessage((HWND)lParam, CB_GETCURSEL, 0, 0);
+                if (sel >= 0 && sel < kNumClockThemes) { // "Custom" keeps the colours
+                    tempTextColor = kClockThemes[sel][0];
+                    tempOutlineColor = kClockThemes[sel][1];
+                    InvalidateRect(hColorBtn1, NULL, TRUE);
+                    InvalidateRect(hColorBtn2, NULL, TRUE);
+                    if (g_settingsReady) ApplyPreview(hwnd);
+                }
                 break;
             }
 
@@ -2493,6 +2663,8 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
                     if (ChooseColor(&cc)) {
                         tempTextColor = cc.rgbResult;
                         InvalidateRect(hColorBtn1, NULL, TRUE);
+                        SendDlgItemMessage(hwnd, ID_COMBO_CLOCK_THEME, CB_SETCURSEL,
+                                           MatchClockTheme(tempTextColor, tempOutlineColor), 0);
                         ApplyPreview(hwnd);
                     }
                     break;
@@ -2508,6 +2680,8 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
                     if (ChooseColor(&cc)) {
                         tempOutlineColor = cc.rgbResult;
                         InvalidateRect(hColorBtn2, NULL, TRUE);
+                        SendDlgItemMessage(hwnd, ID_COMBO_CLOCK_THEME, CB_SETCURSEL,
+                                           MatchClockTheme(tempTextColor, tempOutlineColor), 0);
                         ApplyPreview(hwnd);
                     }
                     break;
@@ -2624,6 +2798,11 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             return 0;
         }
 
+        case WM_SETTINGCHANGE: // Windows light/dark or accent changed
+        case WM_DWMCOLORIZATIONCOLORCHANGED:
+            if (Config::uiTheme == 0 || Config::uiAccent == 0) ApplyUiTheme(hwnd);
+            break;
+
         case WM_CLOSE:
             RevertPreview(hwnd); // X button = Cancel
             DestroyWindow(hwnd);
@@ -2676,16 +2855,7 @@ void DoSettingsDialog(HWND parent) {
         area.left, area.top, 600, 480, parent, NULL, GetModuleHandle(NULL), NULL);
     if (!hDlg) { g_settingsOpen = false; return; }
     
-    // Enable Dark Mode for Title Bar
-    BOOL useDarkMode = TRUE;
-    DwmSetWindowAttribute(hDlg, DWMWA_USE_IMMERSIVE_DARK_MODE, &useDarkMode, sizeof(useDarkMode));
-    // Windows 11: caption and border in the window's own colour, so "accent
-    // colour on title bars" does not paint a blue bar over it (10 ignores these)
-    COLORREF cap = kUiBg, capText = kUiText;
-    DwmSetWindowAttribute(hDlg, 35 /*DWMWA_CAPTION_COLOR*/, &cap, sizeof(cap));
-    DwmSetWindowAttribute(hDlg, 34 /*DWMWA_BORDER_COLOR*/, &cap, sizeof(cap));
-    DwmSetWindowAttribute(hDlg, 36 /*DWMWA_TEXT_COLOR*/, &capText, sizeof(capText));
-    ShowWindow(hDlg, SW_SHOW); // After the dark caption is set: no white flash
+    ShowWindow(hDlg, SW_SHOW); // Caption colour already set (ApplyUiTheme): no white flash
     SetForegroundWindow(hDlg);
 
     EnableWindow(parent, FALSE);

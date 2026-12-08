@@ -474,3 +474,18 @@ children; a **disabled** edit sends `WM_CTLCOLORSTATIC`, not `...EDIT`, so the
 Custom box needs the field brush there too; the title bar uses
 `DWMWA_CAPTION_COLOR`/`BORDER_COLOR` (Windows 11) so the system accent
 colour does not paint a blue bar over the dark window.
+
+**Themes (unreleased).** GENERAL has Theme (Follow Windows / Dark / Light,
+`Config::uiTheme`) and Accent (Windows accent / Blue / Teal / Purple / Pink /
+Orange, `Config::uiAccent`). Both are app preferences like Language: saved
+with Save, in Export, **never in a preset**, previewed on the dialog itself
+and reverted by Cancel. `FillPalette` is the only place colours are set
+(`g_ui`; no hard-coded RGB in the painters); `ApplyUiTheme` rebuilds the
+brushes, re-themes combos (`DarkMode_CFD` or default), sets the DWM caption
+and repaints — also on `WM_SETTINGCHANGE`/`WM_DWMCOLORIZATIONCOLORCHANGED`
+when following Windows. Follow Windows reads `AppsUseLightTheme`; the
+Windows accent comes from `Explorer\Accent\AccentPalette` (Light2 for dark,
+Dark1 for light — the shades Windows uses), fixed accents carry a darker
+light-theme shade for contrast. Clock colour themes (`kClockThemes`, combo
+beside the text colour) set text + effect colour together; the combo shows
+"Custom" when the colours match none.

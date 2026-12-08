@@ -145,6 +145,19 @@ int main() {
     CHECK(!LoadPreset(L"missing"));
     WCHAR bad[] = L"FontSize=99\r\n"; // no header: rejected, Config untouched
     CHECK(!ParseSettings(bad, true) && Config::fontSize == 32.5f);
+    // Settings theme/accent are app preferences, like Language: in an export,
+    // never in a preset.
+    Config::uiTheme = 2; Config::uiAccent = 3;
+    CHECK(SavePreset(L"night"));
+    Config::uiTheme = 0; Config::uiAccent = 0;
+    CHECK(LoadPreset(L"night") && Config::uiTheme == 0 && Config::uiAccent == 0);
+    WCHAR exp[1024];
+    Config::uiTheme = 2; Config::uiAccent = 3;
+    FormatSettings(exp, 1024, true);
+    Config::uiTheme = 0; Config::uiAccent = 0;
+    CHECK(ParseSettings(exp, true) && Config::uiTheme == 2 && Config::uiAccent == 3);
+    Config::uiTheme = 7; Config::uiAccent = -1; ClampConfig();
+    CHECK(Config::uiTheme == 0 && Config::uiAccent == 0);
     CHECK(DeletePreset(L"night") && ListPresets(names, kMaxPresets) == 1);
     CHECK(!DeletePreset(L"night"));
     RegCloseKey(run);
