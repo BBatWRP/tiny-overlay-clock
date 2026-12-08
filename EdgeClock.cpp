@@ -16,6 +16,7 @@
 #include <objbase.h>
 #include <commctrl.h>
 #include <commdlg.h>
+#include <dlgs.h> // ChooseFont control ids (cmb2, stc3, ...)
 #include <dwmapi.h>
 #include <uxtheme.h>
 #include <dwrite.h> // Interfaces only; dwrite.dll is reached via GetProcAddress
@@ -1609,6 +1610,17 @@ int MatchFormatPreset(const WCHAR* fmt) {
     return kNumFormatPresets;
 }
 
+// The font picker is for the face only: Size and Weight have their own
+// controls in Settings. CF_NOSIZESEL/CF_NOSTYLESEL only clear the selection,
+// they do not hide anything, so the duplicate lists are hidden here.
+static UINT_PTR CALLBACK FontFaceOnlyHook(HWND hdlg, UINT msg, WPARAM, LPARAM) {
+    if (msg == WM_INITDIALOG) {
+        static const int ids[] = { stc2, cmb2, stc3, cmb3, stc7, cmb5 }; // style, size, script
+        for (int id : ids) ShowWindow(GetDlgItem(hdlg, id), SW_HIDE);
+    }
+    return 0;
+}
+
 // Main procedure for the Settings Dialog
 // Handles all user interactions in the settings window.
 LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
@@ -2048,12 +2060,12 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
                     cf.lStructSize = sizeof(cf);
                     cf.hwndOwner = hwnd;
                     cf.lpLogFont = &lf;
-                    // CF_NOSIZESEL hides the size list (Size has its own box).
-                    // No CF_EFFECTS: its colour/underline/strikeout controls
-                    // were silently ignored. The style list (Bold/Italic) is
-                    // kept and drives the Weight combo, so it is no longer
-                    // thrown away either.
-                    cf.Flags = CF_SCREENFONTS | CF_INITTOLOGFONTSTRUCT | CF_NOSIZESEL;
+                    // Face only: FontFaceOnlyHook hides style/size/script,
+                    // which duplicated the Weight combo and Size box. The
+                    // current weight still seeds the sample. No CF_EFFECTS:
+                    // its colour/underline/strikeout were ignored.
+                    cf.Flags = CF_SCREENFONTS | CF_INITTOLOGFONTSTRUCT | CF_ENABLEHOOK;
+                    cf.lpfnHook = FontFaceOnlyHook;
                     lstrcpyW(lf.lfFaceName, tempFontName);
                     {
                         int w = (int)SendMessage(GetDlgItem(hwnd, ID_COMBO_WEIGHT), CB_GETCURSEL, 0, 0);
@@ -2071,12 +2083,6 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
 
                     if (ChooseFont(&cf)) {
                         lstrcpyW(tempFontName, lf.lfFaceName);
-                        // Map the picked style onto the four styles GDI+ has.
-                        // Light/Thin faces map to Regular (see Known Issues).
-                        bool bold = lf.lfWeight >= FW_SEMIBOLD;
-                        bool italic = lf.lfItalic != 0;
-                        int w = bold ? (italic ? 3 : 1) : (italic ? 2 : 0);
-                        SendMessage(GetDlgItem(hwnd, ID_COMBO_WEIGHT), CB_SETCURSEL, w, 0);
                         SetWindowText(GetDlgItem(hwnd, ID_STATIC_FONT_NAME), tempFontName);
                         ApplyPreview(hwnd);
                     }

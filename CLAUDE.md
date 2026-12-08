@@ -304,7 +304,8 @@ hidden until laid out; handles `WM_DPICHANGED` by rescaling every child by
 new/old (combos use their list height) and resizing via
 `AdjustWindowRectExForDpi`. Custom format box: `EM_LIMITTEXT 31`, red when
 invalid (`g_fmtInvalid`). Font picker: no `CF_EFFECTS` (its options were
-ignored); its Bold/Italic now sets the Weight combo. Monitor combo entries
+ignored); face only (`FontFaceOnlyHook` hides style/size/script,
+which duplicated Weight and Size; `CF_NOSIZESEL` only clears a selection). Monitor combo entries
 carry the monitor number as item data, so an unplugged saved monitor is listed
 as "(not connected)" instead of silently becoming Auto on Save.
 
