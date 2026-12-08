@@ -58,10 +58,14 @@ del "%TEMP%\ec_symcheck.exe" 2>nul
 echo   OK: not linked.
 
 echo.
-echo [4/4] Self-test (placement, taskbar overlap, formats, locale)
+echo [4/4] Self-test (placement, taskbar overlap, formats, locale, Run key)
 echo ------------------------------------------------------------
+REM FORTIFY + stack protector + UBSan (trap mode, no runtime): overruns and
+REM undefined behaviour abort the test instead of passing silently.
 g++ tests\selftest.cpp -o "%TEMP%\ec_selftest.exe" -mconsole ^
     -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers ^
+    -O1 -D_FORTIFY_SOURCE=2 -fstack-protector-strong ^
+    -fsanitize=undefined -fsanitize-undefined-trap-on-error -lssp ^
     -lgdi32 -luser32 -lgdiplus -lcomdlg32 -lole32 -luuid -ldwmapi -lcomctl32 -luxtheme -static
 if %errorlevel% neq 0 goto :failed
 "%TEMP%\ec_selftest.exe"

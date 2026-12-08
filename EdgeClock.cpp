@@ -1102,22 +1102,16 @@ void RemoveTrayIcon() {
 bool IsStartupEnabled() {
     HKEY hKey;
     if (RegOpenKeyEx(HKEY_CURRENT_USER, _T("Software\\Microsoft\\Windows\\CurrentVersion\\Run"), 0, KEY_READ, &hKey) == ERROR_SUCCESS) {
-        TCHAR path[MAX_PATH * 2] = {0}; // Ensure buffer is fully zeroed
+        // RegGetValue, not RegQueryValueEx: a REG_SZ is not guaranteed to be
+        // NUL-terminated, and one that filled the buffer overran the copy that
+        // used to follow (found by a FORTIFY_SOURCE harness). RRF_RT_REG_SZ
+        // terminates the string and rejects any other value type.
+        TCHAR path[MAX_PATH * 2];
         DWORD size = sizeof(path);
-        if (RegQueryValueEx(hKey, _T("EdgeClock"), NULL, NULL, (LPBYTE)path, &size) == ERROR_SUCCESS) {
+        if (RegGetValue(hKey, NULL, _T("EdgeClock"), RRF_RT_REG_SZ, NULL, path, &size) == ERROR_SUCCESS) {
             RegCloseKey(hKey);
-            
-            // Convert to lowercase for case-insensitive comparison
-            TCHAR lowerPath[MAX_PATH * 2];
-            _tcscpy(lowerPath, path);
-            _tcslwr(lowerPath);
-            
-            // Check if it contains the executable name
-            if (_tcsstr(lowerPath, _T("edgeclock.exe")) != NULL) {
-                return true;
-            } else {
-                return false;
-            }
+            _tcslwr(path); // Case-insensitive match on the executable name
+            return _tcsstr(path, _T("edgeclock.exe")) != NULL;
         }
         RegCloseKey(hKey);
     }

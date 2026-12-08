@@ -5,7 +5,9 @@
 // Run via check.bat (stage 4), or:
 //   g++ tests\selftest.cpp -o selftest.exe -mconsole -lgdi32 -luser32 -lgdiplus
 //       -lcomdlg32 -lole32 -luuid -ldwmapi -lcomctl32 -luxtheme -static
+//   (check.bat adds -O1 -D_FORTIFY_SOURCE=2 -fstack-protector-strong and UBSan.)
 #include "../EdgeClock.cpp"
+#include <initializer_list>
 
 static int g_fail = 0;
 #define CHECK(cond) do { if (!(cond)) { ++g_fail; printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); } } while (0)
@@ -96,6 +98,60 @@ int main() {
     // --- Clamping ------------------------------------------------------------
     Config::monitorIndex = EC_MAX_MONITORS;     ClampConfig(); CHECK(Config::monitorIndex == EC_MAX_MONITORS);
     Config::monitorIndex = EC_MAX_MONITORS + 1; ClampConfig(); CHECK(Config::monitorIndex == 0);
+
+    // --- Run key read ----------------------------------------------------------
+    // A REG_SZ need not be NUL-terminated; one that filled IsStartupEnabled's
+    // buffer overran the stack (caught by _FORTIFY_SOURCE, which check.bat sets).
+    // HKCU is redirected to a scratch key so the real Run entry is untouched.
+    // Every step is checked: if the redirect did not happen, the writes below
+    // would clobber the user's real Run entry.
+    HKEY scratch, run;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\EdgeClockSelftest", 0, NULL, 0, KEY_ALL_ACCESS, NULL, &scratch, NULL) != ERROR_SUCCESS ||
+        RegOverridePredefKey(HKEY_CURRENT_USER, scratch) != ERROR_SUCCESS ||
+        RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, NULL, 0, KEY_ALL_ACCESS, NULL, &run, NULL) != ERROR_SUCCESS) {
+        printf("FAIL: could not redirect HKCU for the Run-key test\n");
+        return 1;
+    }
+    BYTE junk[4000];
+    memset(junk, 'x', sizeof(junk));
+    for (DWORD sz : { 1040u, 1042u, 4000u }) {
+        RegSetValueExW(run, L"EdgeClock", 0, REG_SZ, junk, sz);
+        CHECK(!IsStartupEnabled());
+    }
+    const WCHAR ok[] = L"\"C:\\Program Files\\EdgeClock\\EdgeClock.exe\"";
+    RegSetValueExW(run, L"EdgeClock", 0, REG_SZ, (const BYTE*)ok, sizeof(ok));
+    CHECK(IsStartupEnabled());
+    DWORD notString = 1;
+    RegSetValueExW(run, L"EdgeClock", 0, REG_DWORD, (const BYTE*)&notString, sizeof(notString));
+    CHECK(!IsStartupEnabled());
+
+    // --- Named presets (still under the redirected HKCU) ----------------------
+    // Round trip through the registry, sorted listing, Language left out,
+    // overwrite by name, delete.
+    lstrcpyW(Config::fontName, L"Tahoma"); Config::fontSize = 32.5f; Config::corner = 2;
+    Config::textColor = RGB(1, 2, 3);      Config::language = 2;
+    CHECK(SavePreset(L"night"));
+    Config::fontSize = 18.0f;
+    CHECK(SavePreset(L"Day"));
+    WCHAR names[kMaxPresets][32];
+    CHECK(ListPresets(names, kMaxPresets) == 2);
+    CHECK(!wcscmp(names[0], L"Day") && !wcscmp(names[1], L"night"));
+    lstrcpyW(Config::fontName, L"Arial"); Config::fontSize = 10.0f; Config::corner = 0;
+    Config::textColor = 0;                Config::language = 1;
+    CHECK(LoadPreset(L"night"));
+    CHECK(!wcscmp(Config::fontName, L"Tahoma") && Config::fontSize == 32.5f && Config::corner == 2);
+    CHECK(Config::textColor == RGB(1, 2, 3));
+    CHECK(Config::language == 1);           // a preset never switches the UI language
+    CHECK(!LoadPreset(L"missing"));
+    WCHAR bad[] = L"FontSize=99\r\n"; // no header: rejected, Config untouched
+    CHECK(!ParseSettings(bad, true) && Config::fontSize == 32.5f);
+    CHECK(DeletePreset(L"night") && ListPresets(names, kMaxPresets) == 1);
+    CHECK(!DeletePreset(L"night"));
+    RegCloseKey(run);
+    RegOverridePredefKey(HKEY_CURRENT_USER, NULL);
+    RegCloseKey(scratch);
+    RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\EdgeClockSelftest");
+    RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\EdgeClockSelftest");
 
     if (g_fail) { printf("%d check(s) failed\n", g_fail); return 1; }
     printf("selftest: all checks passed\n");

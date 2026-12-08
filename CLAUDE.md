@@ -146,12 +146,23 @@ same switch). It is free, deterministic and offline — four stages:
    `--gc-sections` unused inline wrappers stay linked — and greps `nm`).
 4. `tests/selftest.cpp` — `#include`s the real `EdgeClock.cpp` and asserts the
    logic that has regressed before: work-area placement, taskbar overlap,
-   time-format validation, Thai day names, clamping. Add a case when touching
-   any of these.
+   time-format validation, Thai day names, clamping, the Run-key read. Add a
+   case when touching any of these. Built with `-O1 -D_FORTIFY_SOURCE=2
+   -fstack-protector-strong` and UBSan in trap mode, so an overrun aborts the
+   test instead of passing (that is how the `IsStartupEnabled` overflow was found).
 
 Notes: `g++ -fanalyzer` is a no-op here — GCC's static analyzer only supports C,
-not C++. `cppcheck`/`clang-tidy` are not installed on this machine; if added they
-would slot into `check.bat` as a fifth stage. Keep both `.bat` files pure ASCII
+not C++. Extra analysers live outside the repo in `D:\Tools` (not in `check.bat`):
+- cppcheck 2.13: `D:\Tools\msys-extra\mingw64\bin` (needs `C:\msys64\mingw64\bin` on PATH)
+- clang-tidy 23 and ASan: `D:\Tools\llvm-mingw-20261117-ucrt-x86_64\bin`.
+  LLVM 18's ASan cannot hook ntdll on Windows build 26300; 23 can. Under ASan,
+  private bytes climb because of the 256 MB free quarantine — run with
+  `ASAN_OPTIONS=quarantine_size_mb=0` before calling anything a leak.
+- Dr. Memory 2.6 crashes on build 26300 even for hello world — not usable here.
+Measured 2026-11-25 (v1.8 + Run-key fix): cppcheck and clang-tidy
+(analyzer/bugprone/cert) report only false positives and style; an ASan+UBSan
+harness (270k time formats, 3,000 hostile registry configs, 44k renders) is clean,
+with GDI/USER handles and private bytes flat. Keep both `.bat` files pure ASCII
 with CRLF endings: a UTF-8 em dash in a `REM` line once made `cmd` print
 `'M' is not recognized`.
 
@@ -184,7 +195,7 @@ with CRLF endings: a UTF-8 em dash in a `REM` line once made `cmd` print
 ## Recent Fixes
 - Log path is `%LOCALAPPDATA%\EdgeClock\EdgeClock_Log.txt`, timestamped (next to the exe failed silently under Program Files)
 - Startup registry path is now quoted for paths with spaces
-- `IsStartupEnabled` checks the stored path contains `edgeclock.exe` (substring check, not a full path match against the current exe)
+- `IsStartupEnabled` checks the stored path contains `edgeclock.exe` (substring check, not a full path match against the current exe). Reads with `RegGetValue(RRF_RT_REG_SZ)`: a non-terminated REG_SZ that filled the buffer used to overrun the stack
 - Settings dialog GDI resources properly nulled after deletion (was use-after-free)
 - Settings class brush uses stock object (was leaked)
 - Size presets now persist to registry via `SaveConfig()`
