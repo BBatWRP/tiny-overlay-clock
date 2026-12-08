@@ -426,7 +426,9 @@ risk in the Settings edit box for ~0 KB resident); SuppressBackgroundThread on
 GDI+ (0 switches measured); delay-loading comdlg32 (~0.1 MB, needs a dlltool
 step). Leaks: none; handles/GDI/USER flat over 4.8 h uptime.
 
-## Named presets + General section (2026-12-08)
+## v1.9 — named presets, General section, face-only font picker (2026-12-08)
+Exe 94,720 → 101,888 bytes (presets, dialog sections, shared settings text).
+
 Settings gained **PRESET** (top right) and **GENERAL** (bottom right):
 - Preset combo is editable (`CBS_DROPDOWN`, 31 chars): picking a name loads it
   as a live preview (Cancel reverts); typing a name + Save stores the dialog's
