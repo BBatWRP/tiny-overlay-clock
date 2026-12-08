@@ -20,6 +20,9 @@ Line numbers drift with every change — search for the name instead.
 | `RecalculateAll` / `RefreshClockText` | The only draw path, and the only correct way to request one |
 | `ShowContextMenu` | System tray right-click menu |
 | `SettingsWndProc` / `DoSettingsDialog` | Dark-themed modal settings dialog with live preview |
+| `LoadControls` | Config → every dialog control (open, Defaults, preset, Import); preview off while filling |
+| `FormatSettings` / `ParseSettings` | key=value text shared by Export/Import and presets |
+| `ListPresets` / `SavePreset` / `LoadPreset` / `DeletePreset` | Named presets in `HKCU\Software\EdgeClock\Presets` |
 | `EvaluateVisibility` | Auto-hide logic (hover, taskbar, fullscreen) |
 | `WindowProc` | Main window procedure: timers, animation |
 | `EnableEfficiencyMode` | Enables EcoQoS / IDLE priority for power efficiency |
@@ -411,3 +414,27 @@ spurious on desktop focus, needs ABM_REMOVE on every exit); ImmDisableIME (IME
 risk in the Settings edit box for ~0 KB resident); SuppressBackgroundThread on
 GDI+ (0 switches measured); delay-loading comdlg32 (~0.1 MB, needs a dlltool
 step). Leaks: none; handles/GDI/USER flat over 4.8 h uptime.
+
+## Named presets + General section (2026-12-08)
+Settings gained **PRESET** (top right) and **GENERAL** (bottom right):
+- Preset combo is editable (`CBS_DROPDOWN`, 31 chars): picking a name loads it
+  as a live preview (Cancel reverts); typing a name + Save stores the dialog's
+  current look (same name overwrites); Delete removes the typed/selected name.
+  Enter while typing a name saves the preset, not the dialog. Each preset is
+  one REG_SZ under `HKCU\Software\EdgeClock\Presets`, holding the Export text
+  **without** `Language` (a look should not switch the UI language). The tray
+  gets a "Presets" submenu (ids `ID_PRESET_FIRST`+, at most `kMaxPresets` = 32)
+  that loads and saves in one click.
+- GENERAL: Run on Startup, Language, Export…/Import…. Startup and language
+  take effect on Save only. Import from the dialog is a preview
+  (`ImportSettings(owner, false)`: Config only, no `SaveConfig`/`ApplyLanguage`),
+  so Cancel reverts it; `g_cfgSnapshot` now includes `language` for that.
+  The tray keeps its own items unchanged.
+- `LoadControls` replaced the per-control value setting in `WM_CREATE` and the
+  Defaults button. It must clear `g_settingsReady` while filling: each
+  `SetWindowText` fires `EN_CHANGE`, and a preview mid-fill reads the controls
+  not yet filled and writes their old values back over Config.
+- The startup checkbox is unthemed (`SetWindowTheme(h, L"", L"")`): a themed
+  checkbox ignores `WM_CTLCOLORSTATIC` text colour and drew black on dark.
+- Verified by driving the real dialog: save → registry value written; type
+  20 → pick preset → 32.0 back; delete → gone; Cancel → registry unchanged.

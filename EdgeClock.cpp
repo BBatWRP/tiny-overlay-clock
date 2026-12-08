@@ -303,6 +303,8 @@ enum StrId {
     S_MENU_EXPORT, S_MENU_IMPORT,
     S_FILE_FILTER, S_IMPORT_OK, S_IMPORT_FAIL, S_EXPORT_FAIL,
     S_MON_MISSING,
+    S_SEC_PRESET, S_SEC_GENERAL, S_DELETE, S_PRESET_HINT, S_MENU_PRESETS,
+    S_EXPORT_BTN, S_IMPORT_BTN,
     S_COUNT
 };
 
@@ -324,7 +326,9 @@ static const WCHAR* kStrEN[S_COUNT] = {
     L"Export Settings…", L"Import Settings…",
     L"EdgeClock settings", L"Settings imported.", L"Could not read that settings file.",
     L"Could not write the settings file.",
-    L"%s (not connected)"
+    L"%s (not connected)",
+    L"PRESET", L"GENERAL", L"Delete", L"Preset name", L"Presets",
+    L"Export…", L"Import…"
 };
 
 static const WCHAR* kStrTH[S_COUNT] = {
@@ -345,7 +349,9 @@ static const WCHAR* kStrTH[S_COUNT] = {
     L"ส่งออกการตั้งค่า…", L"นำเข้าการตั้งค่า…",
     L"ไฟล์ตั้งค่า EdgeClock", L"นำเข้าการตั้งค่าแล้ว", L"อ่านไฟล์ตั้งค่าไม่ได้",
     L"เขียนไฟล์ตั้งค่าไม่ได้",
-    L"%s (ไม่ได้เชื่อมต่อ)"
+    L"%s (ไม่ได้เชื่อมต่อ)",
+    L"พรีเซ็ต", L"ทั่วไป", L"ลบ", L"ชื่อพรีเซ็ต", L"พรีเซ็ต",
+    L"ส่งออก…", L"นำเข้า…"
 };
 
 static const WCHAR** g_str = kStrEN;
@@ -386,6 +392,7 @@ inline const WCHAR* L(int id) { return g_str[id]; }
 #define ID_LANG_AUTO 2011
 #define ID_LANG_EN 2012
 #define ID_LANG_TH 2013
+#define ID_PRESET_FIRST 2100 // Tray "Presets" submenu: 2100 .. 2100 + kMaxPresets - 1
 
 #define ID_BTN_TEXT_COLOR 3001
 #define ID_BTN_OUTLINE_COLOR 3002
@@ -411,6 +418,13 @@ inline const WCHAR* L(int id) { return g_str[id]; }
 #define ID_STATIC_FXPOWER_VAL 3022
 #define ID_COMBO_CORNER 3023
 #define ID_COMBO_MONITOR 3024
+#define ID_COMBO_PRESET 3025
+#define ID_BTN_PRESET_SAVE 3026
+#define ID_BTN_PRESET_DEL 3027
+#define ID_CHK_STARTUP 3028
+#define ID_COMBO_LANG 3029
+#define ID_BTN_EXPORT 3030
+#define ID_BTN_IMPORT 3031
 
 // Static controls in these ID ranges get special colouring:
 // section headers use an accent text colour, separators are painted as
@@ -1148,6 +1162,27 @@ void SetStartup(bool enable) {
 // =============================================================
 static const WCHAR kSettingsHeader[] = L"EdgeClockSettings=1";
 
+// Config as "key=value" lines under kSettingsHeader: the export file body
+// and the data of a stored preset. Presets leave Language out: picking a
+// clock look should not switch the UI language.
+void FormatSettings(WCHAR* body, size_t cap, bool withLanguage) {
+    int n = _snwprintf(body, cap,
+        L"%s\r\n"
+        L"FontName=%s\r\nTimeFormat=%s\r\n"
+        L"FontSize=%.3f\r\nOutlineWidth=%.3f\r\nOffsetX=%.3f\r\nOffsetY=%.3f\r\n"
+        L"TextColor=%lu\r\nOutlineColor=%lu\r\n"
+        L"AnimDuration=%d\r\nOpacity=%d\r\nEffectMode=%d\r\nFontWeight=%d\r\n"
+        L"FxIntensity=%d\r\nCorner=%d\r\nMonitorIndex=%d\r\n",
+        kSettingsHeader, Config::fontName, Config::timeFormat,
+        Config::fontSize, Config::outlineWidth, Config::offsetX, Config::offsetY,
+        (unsigned long)Config::textColor, (unsigned long)Config::outlineColor,
+        Config::animDuration, Config::opacity, Config::effectMode, Config::fontWeight,
+        Config::fxIntensity, Config::corner, Config::monitorIndex);
+    if (withLanguage && n > 0 && (size_t)n < cap)
+        _snwprintf(body + n, cap - n, L"Language=%d\r\n", Config::language);
+    body[cap - 1] = L'\0';
+}
+
 bool ExportSettings(HWND owner) {
     WCHAR path[MAX_PATH];
     lstrcpyW(path, L"EdgeClock-settings.txt");
@@ -1177,67 +1212,19 @@ bool ExportSettings(HWND owner) {
     fwrite(&bom, sizeof(WCHAR), 1, f);
 
     WCHAR body[1024];
-    _snwprintf(body, 1024,
-        L"%s\r\n"
-        L"FontName=%s\r\nTimeFormat=%s\r\n"
-        L"FontSize=%.3f\r\nOutlineWidth=%.3f\r\nOffsetX=%.3f\r\nOffsetY=%.3f\r\n"
-        L"TextColor=%lu\r\nOutlineColor=%lu\r\n"
-        L"AnimDuration=%d\r\nOpacity=%d\r\nEffectMode=%d\r\nFontWeight=%d\r\n"
-        L"FxIntensity=%d\r\nCorner=%d\r\nMonitorIndex=%d\r\nLanguage=%d\r\n",
-        kSettingsHeader, Config::fontName, Config::timeFormat,
-        Config::fontSize, Config::outlineWidth, Config::offsetX, Config::offsetY,
-        (unsigned long)Config::textColor, (unsigned long)Config::outlineColor,
-        Config::animDuration, Config::opacity, Config::effectMode, Config::fontWeight,
-        Config::fxIntensity, Config::corner, Config::monitorIndex, Config::language);
-    body[1023] = L'\0';
+    FormatSettings(body, 1024, true);
 
     fwrite(body, sizeof(WCHAR), wcslen(body), f);
     fclose(f);
     return true;
 }
 
-// Returns 1 = imported, 0 = unreadable file, -1 = user cancelled the picker.
-// (It returned true for a cancel, and the caller then announced "Settings
-// imported." for a file that was never chosen.)
-int ImportSettings(HWND owner) {
-    WCHAR path[MAX_PATH] = {0};
-    WCHAR filter[128];
-    _sntprintf(filter, 100, L"%s (*.txt)", L(S_FILE_FILTER));
-    filter[100] = L'\0';
-    size_t flen = wcslen(filter);
-    wcscpy(filter + flen + 1, L"*.txt");
-    filter[flen + 1 + 5 + 1] = L'\0';
-
-    OPENFILENAMEW ofn;
-    ZeroMemory(&ofn, sizeof(ofn));
-    ofn.lStructSize = sizeof(ofn);
-    ofn.hwndOwner = owner;
-    ofn.lpstrFilter = filter;
-    ofn.lpstrFile = path;
-    ofn.nMaxFile = MAX_PATH;
-    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER;
-    if (!GetOpenFileNameW(&ofn)) return -1; // Cancelled: nothing to report
-
-    FILE* f = _wfopen(path, L"rb");
-    if (!f) return false;
-
-    fseek(f, 0, SEEK_END);
-    long bytes = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (bytes <= 2 || bytes > 65536) { fclose(f); return false; }
-
-    WCHAR* text = (WCHAR*)malloc(bytes + sizeof(WCHAR) * 2);
-    if (!text) { fclose(f); return false; }
-    size_t got = fread(text, 1, bytes, f);
-    fclose(f);
-    text[got / sizeof(WCHAR)] = L'\0';
-
-    WCHAR* p = text;
+// Reads FormatSettings text (modified in place) into Config. Unknown keys are
+// ignored and missing ones keep their current value; the caller runs
+// ClampConfig(). Returns false when the header is missing.
+bool ParseSettings(WCHAR* p, bool withLanguage) {
     if (*p == 0xFEFF) ++p; // Skip BOM
-    if (!wcsstr(p, kSettingsHeader)) { free(text); return false; }
-
-    // Values go straight into Config; unknown keys are ignored and
-    // ClampConfig() below repairs anything out of range or malformed.
+    if (!wcsstr(p, kSettingsHeader)) return false;
     for (WCHAR* line = p; line && *line; ) {
         WCHAR* eol = wcspbrk(line, L"\r\n");
         if (eol) *eol = L'\0';
@@ -1263,20 +1250,119 @@ int ImportSettings(HWND owner) {
             else if (!wcscmp(key, L"FxIntensity"))  Config::fxIntensity = _wtoi(val);
             else if (!wcscmp(key, L"Corner"))       Config::corner = _wtoi(val);
             else if (!wcscmp(key, L"MonitorIndex")) Config::monitorIndex = _wtoi(val);
-            else if (!wcscmp(key, L"Language"))     Config::language = _wtoi(val);
+            else if (withLanguage && !wcscmp(key, L"Language")) Config::language = _wtoi(val);
         }
 
         if (!eol) break;
         line = eol + 1;
         while (*line == L'\r' || *line == L'\n') ++line;
     }
-    free(text);
-
-    ClampConfig();
-    ApplyLanguage();
-    SaveConfig();
     return true;
 }
+
+// =============================================================
+//   NAMED PRESETS  (HKCU\Software\EdgeClock\Presets, one REG_SZ each)
+// =============================================================
+static const WCHAR kPresetKey[] = L"Software\\EdgeClock\\Presets";
+const int kMaxPresets = 32;
+
+// Stored preset names, sorted case-insensitively. Names longer than 31
+// characters cannot be typed in the dialog and are skipped.
+int ListPresets(WCHAR (*names)[32], int cap) {
+    HKEY k;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kPresetKey, 0, KEY_READ, &k) != ERROR_SUCCESS) return 0;
+    int n = 0;
+    for (DWORD i = 0; n < cap; ++i) {
+        DWORD len = 32, type = 0;
+        LONG r = RegEnumValueW(k, i, names[n], &len, NULL, &type, NULL, NULL);
+        if (r == ERROR_NO_MORE_ITEMS) break;
+        if (r != ERROR_SUCCESS || type != REG_SZ || !len) continue;
+        for (int j = n; j > 0 && lstrcmpiW(names[j - 1], names[j]) > 0; --j) { // insertion sort
+            WCHAR t[32]; lstrcpyW(t, names[j]); lstrcpyW(names[j], names[j - 1]); lstrcpyW(names[j - 1], t);
+        }
+        ++n;
+    }
+    RegCloseKey(k);
+    return n;
+}
+
+bool SavePreset(const WCHAR* name) {
+    WCHAR body[1024];
+    FormatSettings(body, 1024, false);
+    HKEY k;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, kPresetKey, 0, NULL, REG_OPTION_NON_VOLATILE,
+                        KEY_WRITE, NULL, &k, NULL) != ERROR_SUCCESS) return false;
+    LONG r = RegSetValueExW(k, name, 0, REG_SZ, (const BYTE*)body, (DWORD)((wcslen(body) + 1) * sizeof(WCHAR)));
+    RegCloseKey(k);
+    return r == ERROR_SUCCESS;
+}
+
+// Into Config only (clamped); the caller previews or saves.
+bool LoadPreset(const WCHAR* name) {
+    WCHAR body[1024];
+    DWORD sz = sizeof(body);
+    if (RegGetValueW(HKEY_CURRENT_USER, kPresetKey, name, RRF_RT_REG_SZ, NULL, body, &sz) != ERROR_SUCCESS ||
+        !ParseSettings(body, false)) return false;
+    ClampConfig();
+    return true;
+}
+
+bool DeletePreset(const WCHAR* name) {
+    HKEY k;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kPresetKey, 0, KEY_SET_VALUE, &k) != ERROR_SUCCESS) return false;
+    LONG r = RegDeleteValueW(k, name);
+    RegCloseKey(k);
+    return r == ERROR_SUCCESS;
+}
+
+// Returns 1 = imported, 0 = unreadable file, -1 = user cancelled the picker.
+// (It returned true for a cancel, and the caller then announced "Settings
+// imported." for a file that was never chosen.)
+// persist = false (Settings dialog): Config only, so the dialog's Save keeps
+// it and Cancel reverts it like any other preview.
+int ImportSettings(HWND owner, bool persist) {
+    WCHAR path[MAX_PATH] = {0};
+    WCHAR filter[128];
+    _sntprintf(filter, 100, L"%s (*.txt)", L(S_FILE_FILTER));
+    filter[100] = L'\0';
+    size_t flen = wcslen(filter);
+    wcscpy(filter + flen + 1, L"*.txt");
+    filter[flen + 1 + 5 + 1] = L'\0';
+
+    OPENFILENAMEW ofn;
+    ZeroMemory(&ofn, sizeof(ofn));
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = owner;
+    ofn.lpstrFilter = filter;
+    ofn.lpstrFile = path;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER;
+    if (!GetOpenFileNameW(&ofn)) return -1; // Cancelled: nothing to report
+
+    FILE* f = _wfopen(path, L"rb");
+    if (!f) return 0;
+
+    fseek(f, 0, SEEK_END);
+    long bytes = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (bytes <= 2 || bytes > 65536) { fclose(f); return 0; }
+
+    WCHAR* text = (WCHAR*)malloc(bytes + sizeof(WCHAR) * 2);
+    if (!text) { fclose(f); return 0; }
+    size_t got = fread(text, 1, bytes, f);
+    fclose(f);
+    text[got / sizeof(WCHAR)] = L'\0';
+
+    bool ok = ParseSettings(text, true);
+    free(text);
+    if (!ok) return 0;
+
+    ClampConfig();
+    if (persist) { ApplyLanguage(); SaveConfig(); }
+    return 1;
+}
+
+WCHAR g_menuPresets[kMaxPresets][32]; // Names behind the tray's Presets submenu ids
 
 void ShowContextMenu(HWND hwnd) {
     POINT pt;
@@ -1291,6 +1377,12 @@ void ShowContextMenu(HWND hwnd) {
     // Removed redundant "Size: Custom..." since we have Settings now
 
     AppendMenu(hMenu, MF_STRING, ID_MENU_SETTINGS, L(S_MENU_SETTINGS));
+    int np = ListPresets(g_menuPresets, kMaxPresets);
+    if (np) {
+        HMENU hPre = CreatePopupMenu();
+        for (int i = 0; i < np; ++i) AppendMenu(hPre, MF_STRING, ID_PRESET_FIRST + i, g_menuPresets[i]);
+        AppendMenu(hMenu, MF_POPUP, (UINT_PTR)hPre, L(S_MENU_PRESETS));
+    }
     AppendMenu(hMenu, MF_SEPARATOR, 0, NULL);
     AppendMenu(hMenu, MF_STRING | (IsStartupEnabled() ? MF_CHECKED : 0), ID_MENU_STARTUP, L(S_MENU_STARTUP));
     AppendMenu(hMenu, MF_STRING, ID_MENU_TOGGLE_HIDE, manualHidden ? L(S_MENU_SHOW) : L(S_MENU_HIDE));
@@ -1310,7 +1402,7 @@ void ShowContextMenu(HWND hwnd) {
 
     SetForegroundWindow(hwnd);
     TrackPopupMenu(hMenu, TPM_BOTTOMALIGN | TPM_RIGHTALIGN, pt.x, pt.y, 0, hwnd, NULL);
-    DestroyMenu(hMenu); // Also destroys the attached submenu
+    DestroyMenu(hMenu); // Also destroys the attached submenus
 }
 
 // Start Menu shortcut creation removed — the Inno Setup installer owns
@@ -1327,7 +1419,7 @@ HWND hColorBtn1, hColorBtn2;
 struct ConfigSnapshot {
     float fontSize, outlineWidth, offsetX, offsetY;
     int animDuration, opacity, effectMode;
-    int fontWeight, fxIntensity, corner, monitorIndex;
+    int fontWeight, fxIntensity, corner, monitorIndex, language;
     COLORREF textColor, outlineColor;
     WCHAR fontName[32];
     WCHAR timeFormat[32];
@@ -1439,6 +1531,7 @@ void RevertPreview(HWND hwnd) {
     Config::fxIntensity = g_cfgSnapshot.fxIntensity;
     Config::corner = g_cfgSnapshot.corner;
     Config::monitorIndex = g_cfgSnapshot.monitorIndex;
+    Config::language = g_cfgSnapshot.language; // Only Import changes it before Save
     Config::textColor = g_cfgSnapshot.textColor;
     Config::outlineColor = g_cfgSnapshot.outlineColor;
     lstrcpyW(Config::fontName, g_cfgSnapshot.fontName);
@@ -1621,6 +1714,93 @@ static UINT_PTR CALLBACK FontFaceOnlyHook(HWND hdlg, UINT msg, WPARAM, LPARAM) {
     return 0;
 }
 
+// The look the "Defaults" button restores (not language or startup).
+void ResetLookToDefaults() {
+    Config::fontSize = Defaults::fontSize;
+    lstrcpyW(Config::fontName, Defaults::fontName);
+    Config::fontWeight = Defaults::fontWeight;
+    Config::textColor = Defaults::textColor;
+    lstrcpyW(Config::timeFormat, Defaults::timeFormat);
+    Config::effectMode = 0;
+    Config::outlineWidth = Defaults::outlineWidth;
+    Config::outlineColor = Defaults::outlineColor;
+    Config::fxIntensity = Defaults::fxIntensity;
+    Config::opacity = Defaults::opacity;
+    Config::animDuration = Defaults::animDuration;
+    Config::corner = 0;       // Bottom-right
+    Config::monitorIndex = 0; // Auto
+    Config::offsetX = 0.0f;
+    Config::offsetY = 0.0f;
+}
+
+// Shows Config in every control (dialog open, Defaults, a preset, Import).
+// Preview is off while filling: each SetWindowText fires EN_CHANGE, and a
+// preview then would read the controls not yet filled and write their old
+// values back over Config. The caller runs ApplyPreview once afterwards.
+void LoadControls(HWND hwnd) {
+    g_settingsReady = false;
+    TCHAR buf[64];
+    tempTextColor = Config::textColor;
+    tempOutlineColor = Config::outlineColor;
+    lstrcpyW(tempFontName, Config::fontName);
+    SetDlgItemText(hwnd, ID_STATIC_FONT_NAME, tempFontName);
+    InvalidateRect(GetDlgItem(hwnd, ID_BTN_TEXT_COLOR), NULL, TRUE);
+    InvalidateRect(GetDlgItem(hwnd, ID_BTN_OUTLINE_COLOR), NULL, TRUE);
+
+    FormatTo(buf, _T("%.1f"), Config::fontSize);     SetDlgItemText(hwnd, ID_EDIT_FONT_SIZE, buf);
+    FormatTo(buf, _T("%.1f"), Config::outlineWidth); SetDlgItemText(hwnd, ID_EDIT_OUTLINE_WIDTH, buf);
+    FormatTo(buf, _T("%.1f"), Config::offsetX);      SetDlgItemText(hwnd, ID_EDIT_OFFSET_X, buf);
+    FormatTo(buf, _T("%.1f"), Config::offsetY);      SetDlgItemText(hwnd, ID_EDIT_OFFSET_Y, buf);
+
+    SendDlgItemMessage(hwnd, ID_COMBO_WEIGHT, CB_SETCURSEL, Config::fontWeight, 0);
+    SendDlgItemMessage(hwnd, ID_COMBO_EFFECT, CB_SETCURSEL, Config::effectMode, 0);
+    SendDlgItemMessage(hwnd, ID_COMBO_CORNER, CB_SETCURSEL, Config::corner, 0);
+    SendDlgItemMessage(hwnd, ID_COMBO_LANG, CB_SETCURSEL, Config::language, 0);
+
+    int fmtSel = MatchFormatPreset(Config::timeFormat);
+    SendDlgItemMessage(hwnd, ID_COMBO_FORMAT, CB_SETCURSEL, fmtSel, 0);
+    // Read-only (not disabled) when a preset is active: stays legible
+    // on the dark theme and the user can still see/copy the format
+    SendDlgItemMessage(hwnd, ID_EDIT_TIME_FORMAT, EM_SETREADONLY, fmtSel != kNumFormatPresets, 0);
+    SetDlgItemText(hwnd, ID_EDIT_TIME_FORMAT, Config::timeFormat);
+
+    // Monitor entries carry their number as item data. ponytail: a preset
+    // naming a monitor that is neither connected nor the one listed as
+    // "(not connected)" shows Auto, and Save then keeps Auto.
+    HWND hMon = GetDlgItem(hwnd, ID_COMBO_MONITOR);
+    int nMon = (int)SendMessage(hMon, CB_GETCOUNT, 0, 0), monSel = 0;
+    for (int i = 0; i < nMon; ++i)
+        if ((int)SendMessage(hMon, CB_GETITEMDATA, i, 0) == Config::monitorIndex) monSel = i;
+    SendMessage(hMon, CB_SETCURSEL, monSel, 0);
+
+    SendDlgItemMessage(hwnd, ID_TRACK_ANIM_SPEED, TBM_SETPOS, TRUE, Config::animDuration / 100);
+    FormatTo(buf, _T("%.1fs"), Config::animDuration / 1000.0);
+    SetDlgItemText(hwnd, ID_STATIC_DURATION_VAL, buf);
+    SendDlgItemMessage(hwnd, ID_TRACK_FXPOWER, TBM_SETPOS, TRUE, Config::fxIntensity);
+    FormatTo(buf, _T("%d%%"), Config::fxIntensity);
+    SetDlgItemText(hwnd, ID_STATIC_FXPOWER_VAL, buf);
+    SendDlgItemMessage(hwnd, ID_TRACK_OPACITY, TBM_SETPOS, TRUE, Config::opacity);
+    FormatTo(buf, _T("%d%%"), Config::opacity);
+    SetDlgItemText(hwnd, ID_STATIC_OPACITY_VAL, buf);
+    g_settingsReady = true;
+}
+
+void FillPresetCombo(HWND hCombo) {
+    WCHAR names[kMaxPresets][32];
+    int n = ListPresets(names, kMaxPresets);
+    SendMessage(hCombo, CB_RESETCONTENT, 0, 0);
+    for (int i = 0; i < n; ++i) SendMessage(hCombo, CB_ADDSTRING, 0, (LPARAM)names[i]);
+}
+
+// The preset name typed in the combo, trimmed. Empty when there is none.
+const WCHAR* PresetName(HWND hwnd, WCHAR (&buf)[32]) {
+    GetDlgItemTextW(hwnd, ID_COMBO_PRESET, buf, 32);
+    WCHAR* s = buf;
+    while (*s == L' ') ++s;
+    for (size_t n = wcslen(s); n && s[n - 1] == L' '; ) s[--n] = L'\0';
+    return s;
+}
+
 // Main procedure for the Settings Dialog
 // Handles all user interactions in the settings window.
 LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
@@ -1643,6 +1823,7 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             g_cfgSnapshot.fxIntensity = Config::fxIntensity;
             g_cfgSnapshot.corner = Config::corner;
             g_cfgSnapshot.monitorIndex = Config::monitorIndex;
+            g_cfgSnapshot.language = Config::language;
             g_cfgSnapshot.textColor = Config::textColor;
             g_cfgSnapshot.outlineColor = Config::outlineColor;
             lstrcpyW(g_cfgSnapshot.fontName, Config::fontName);
@@ -1680,26 +1861,25 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             } while (0)
 
             // ================= LEFT COLUMN =================
+            // Controls are created empty; LoadControls fills them from Config.
             int y = 12;
             SECTION(L(S_SEC_TEXT), LX, y, LCX - LX + LCW);
             y += HDRH + 12;
 
             // Font: name + chooser
             LABEL(L(S_FONT), LX, y, LLW);
-            StyleControl(MK(_T("STATIC"), Config::fontName, SS_ENDELLIPSIS | SS_CENTERIMAGE,
+            StyleControl(MK(_T("STATIC"), _T(""), SS_ENDELLIPSIS | SS_CENTERIMAGE,
                             LCX, y, 108, H, ID_STATIC_FONT_NAME));
             ODBTN(L(S_CHOOSE), LCX + 114, y, 62, H, ID_BTN_ID_FONT);
 
             y += GAP;
             // Size + Weight
             LABEL(L(S_SIZE), LX, y, LLW);
-            FormatTo(buf, _T("%.1f"), Config::fontSize);
-            SetWindowText(EDIT(LCX, y, 52, ID_EDIT_FONT_SIZE), buf);
+            EDIT(LCX, y, 52, ID_EDIT_FONT_SIZE);
             LABEL(L(S_WEIGHT), LCX + 58, y, 48);
             HWND hWeight = COMBO(LCX + 108, y, 68, ID_COMBO_WEIGHT);
             SetWindowTheme(hWeight, L"DarkMode_CFD", NULL);
             for (int i = 0; i < 4; ++i) SendMessage(hWeight, CB_ADDSTRING, 0, (LPARAM)L(S_W_REGULAR + i));
-            SendMessage(hWeight, CB_SETCURSEL, Config::fontWeight, 0);
 
             y += GAP;
             // Text colour
@@ -1714,8 +1894,6 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             for (int i = 0; i < kNumFormatPresets; ++i)
                 SendMessage(hFmtCombo, CB_ADDSTRING, 0, (LPARAM)L(S_FMT_24 + i));
             SendMessage(hFmtCombo, CB_ADDSTRING, 0, (LPARAM)L(S_CUSTOM_OPT));
-            int fmtSel = MatchFormatPreset(Config::timeFormat);
-            SendMessage(hFmtCombo, CB_SETCURSEL, fmtSel, 0);
 
             y += GAP;
             // Custom strftime string
@@ -1725,10 +1903,6 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             // 31 were silently cut off, which could split a %-code and make
             // the whole format invalid.
             SendMessage(hFmt, EM_LIMITTEXT, 31, 0);
-            SetWindowText(hFmt, Config::timeFormat);
-            // Read-only (not disabled) when a preset is active: stays legible
-            // on the dark theme and the user can still see/copy the format
-            SendMessage(hFmt, EM_SETREADONLY, fmtSel != kNumFormatPresets, 0);
 
             y += GAP + 8;
             SECTION(L(S_SEC_EFFECT), LX, y, LCX - LX + LCW);
@@ -1738,13 +1912,11 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             HWND hFx = COMBO(LCX, y, LCW, ID_COMBO_EFFECT);
             SetWindowTheme(hFx, L"DarkMode_CFD", NULL);
             for (int i = 0; i < 4; ++i) SendMessage(hFx, CB_ADDSTRING, 0, (LPARAM)L(S_FX_OUTLINE + i));
-            SendMessage(hFx, CB_SETCURSEL, Config::effectMode, 0);
 
             y += GAP;
             // FX width + FX colour
             LABEL(L(S_FX_WIDTH), LX, y, LLW);
-            FormatTo(buf, _T("%.1f"), Config::outlineWidth);
-            SetWindowText(EDIT(LCX, y, 52, ID_EDIT_OUTLINE_WIDTH), buf);
+            EDIT(LCX, y, 52, ID_EDIT_OUTLINE_WIDTH);
             LABEL(L(S_FX_COLOR), LCX + 58, y, 48);
             hColorBtn2 = ODBTN(_T(""), LCX + 108, y, 52, H, ID_BTN_OUTLINE_COLOR);
 
@@ -1753,32 +1925,39 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             LABEL(L(S_POWER), LX, y, LLW);
             HWND hPow = MK(TRACKBAR_CLASS, _T(""), WS_TABSTOP, LCX - 4, y, 124, 28, ID_TRACK_FXPOWER);
             SendMessage(hPow, TBM_SETRANGE, TRUE, MAKELPARAM(10, 200));
-            SendMessage(hPow, TBM_SETPOS, TRUE, Config::fxIntensity);
-            FormatTo(buf, _T("%d%%"), Config::fxIntensity);
-            StyleControl(MK(_T("STATIC"), buf, SS_CENTERIMAGE, LCX + 124, y, 52, H, ID_STATIC_FXPOWER_VAL));
+            StyleControl(MK(_T("STATIC"), _T(""), SS_CENTERIMAGE, LCX + 124, y, 52, H, ID_STATIC_FXPOWER_VAL));
 
             y += GAP;
             // Opacity
             LABEL(L(S_OPACITY), LX, y, LLW);
             HWND hOpTrack = MK(TRACKBAR_CLASS, _T(""), WS_TABSTOP, LCX - 4, y, 124, 28, ID_TRACK_OPACITY);
             SendMessage(hOpTrack, TBM_SETRANGE, TRUE, MAKELPARAM(20, 100));
-            SendMessage(hOpTrack, TBM_SETPOS, TRUE, Config::opacity);
-            FormatTo(buf, _T("%d%%"), Config::opacity);
-            StyleControl(MK(_T("STATIC"), buf, SS_CENTERIMAGE, LCX + 124, y, 52, H, ID_STATIC_OPACITY_VAL));
+            StyleControl(MK(_T("STATIC"), _T(""), SS_CENTERIMAGE, LCX + 124, y, 52, H, ID_STATIC_OPACITY_VAL));
 
             int leftBottom = y + GAP;
 
             // ================= RIGHT COLUMN =================
             y = 12;
+            SECTION(L(S_SEC_PRESET), RX, y, RCX - RX + RCW);
+            y += HDRH + 12;
+            // Editable: pick a name to load it, or type one and Save.
+            HWND hPreset = StyleControl(MK(_T("COMBOBOX"), _T(""),
+                WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, RX, y, 130, 220, ID_COMBO_PRESET));
+            SetWindowTheme(hPreset, L"DarkMode_CFD", NULL);
+            SendMessage(hPreset, CB_LIMITTEXT, 31, 0);
+            SendMessage(hPreset, CB_SETCUEBANNER, 0, (LPARAM)L(S_PRESET_HINT));
+            FillPresetCombo(hPreset);
+            ODBTN(L(S_SAVE), RX + 134, y, 50, H, ID_BTN_PRESET_SAVE);
+            ODBTN(L(S_DELETE), RX + 188, y, 50, H, ID_BTN_PRESET_DEL);
+
+            y += GAP + 8;
             SECTION(L(S_SEC_BEHAVIOR), RX, y, RCX - RX + RCW);
             y += HDRH + 12;
 
             LABEL(L(S_ANIM_SPEED), RX, y, RLW);
             HWND hTrack = MK(TRACKBAR_CLASS, _T(""), WS_TABSTOP, RCX - 4, y, 108, 28, ID_TRACK_ANIM_SPEED);
             SendMessage(hTrack, TBM_SETRANGE, TRUE, MAKELPARAM(0, 20));
-            SendMessage(hTrack, TBM_SETPOS, TRUE, Config::animDuration / 100);
-            FormatTo(buf, _T("%.1fs"), Config::animDuration / 1000.0);
-            StyleControl(MK(_T("STATIC"), buf, SS_CENTERIMAGE, RCX + 108, y, 52, H, ID_STATIC_DURATION_VAL));
+            StyleControl(MK(_T("STATIC"), _T(""), SS_CENTERIMAGE, RCX + 108, y, 52, H, ID_STATIC_DURATION_VAL));
 
             y += GAP + 8;
             SECTION(L(S_SEC_POSITION), RX, y, RCX - RX + RCW);
@@ -1788,7 +1967,6 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             HWND hCorner = COMBO(RCX, y, RCW, ID_COMBO_CORNER);
             SetWindowTheme(hCorner, L"DarkMode_CFD", NULL);
             for (int i = 0; i < 4; ++i) SendMessage(hCorner, CB_ADDSTRING, 0, (LPARAM)L(S_CNR_BR + i));
-            SendMessage(hCorner, CB_SETCURSEL, Config::corner, 0);
 
             y += GAP;
             LABEL(L(S_MONITOR), RX, y, RLW);
@@ -1799,7 +1977,6 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             // "Auto" for it instead meant pressing Save quietly forgot the
             // user's choice while a laptop was undocked.
             {
-                int selIdx = 0;
                 LRESULT at = SendMessage(hMonCombo, CB_ADDSTRING, 0, (LPARAM)L(S_AUTO));
                 SendMessage(hMonCombo, CB_SETITEMDATA, at, 0);
                 for (int i = 1; i <= g_monCount; ++i) {
@@ -1807,7 +1984,6 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
                     buf[63] = _T('\0');
                     at = SendMessage(hMonCombo, CB_ADDSTRING, 0, (LPARAM)buf);
                     SendMessage(hMonCombo, CB_SETITEMDATA, at, i);
-                    if (i == Config::monitorIndex) selIdx = (int)at;
                 }
                 if (Config::monitorIndex > g_monCount) {
                     TCHAR name[32];
@@ -1817,19 +1993,36 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
                     buf[63] = _T('\0');
                     at = SendMessage(hMonCombo, CB_ADDSTRING, 0, (LPARAM)buf);
                     SendMessage(hMonCombo, CB_SETITEMDATA, at, Config::monitorIndex);
-                    selIdx = (int)at;
                 }
-                SendMessage(hMonCombo, CB_SETCURSEL, selIdx, 0);
             }
 
             y += GAP;
             // Offsets — allow negative & float (no ES_NUMBER)
             LABEL(L(S_OFFSET_X), RX, y, RLW);
-            FormatTo(buf, _T("%.1f"), Config::offsetX);
-            SetWindowText(EDIT(RCX, y, 60, ID_EDIT_OFFSET_X), buf);
+            EDIT(RCX, y, 60, ID_EDIT_OFFSET_X);
             LABEL(L(S_OFFSET_Y), RCX + 66, y, 20);
-            FormatTo(buf, _T("%.1f"), Config::offsetY);
-            SetWindowText(EDIT(RCX + 92, y, 60, ID_EDIT_OFFSET_Y), buf);
+            EDIT(RCX + 92, y, 60, ID_EDIT_OFFSET_Y);
+
+            y += GAP + 8;
+            SECTION(L(S_SEC_GENERAL), RX, y, RCX - RX + RCW);
+            y += HDRH + 12;
+
+            // Unthemed, so WM_CTLCOLORSTATIC's light text reaches the label
+            HWND hRun = MK(_T("BUTTON"), L(S_MENU_STARTUP), WS_TABSTOP | BS_AUTOCHECKBOX,
+                           RX, y, RCX - RX + RCW, H, ID_CHK_STARTUP);
+            SetWindowTheme(hRun, L"", L"");
+            StyleControl(hRun);
+            SendMessage(hRun, BM_SETCHECK, IsStartupEnabled() ? BST_CHECKED : BST_UNCHECKED, 0);
+
+            y += GAP;
+            LABEL(L(S_MENU_LANG), RX, y, RLW);
+            HWND hLang = COMBO(RCX, y, RCW, ID_COMBO_LANG);
+            SetWindowTheme(hLang, L"DarkMode_CFD", NULL);
+            for (int i = 0; i < 3; ++i) SendMessage(hLang, CB_ADDSTRING, 0, (LPARAM)L(S_LANG_AUTO + i));
+
+            y += GAP;
+            ODBTN(L(S_EXPORT_BTN), RX, y, 115, H, ID_BTN_EXPORT);
+            ODBTN(L(S_IMPORT_BTN), RX + 123, y, 115, H, ID_BTN_IMPORT);
 
             int rightBottom = y + GAP;
 
@@ -1868,10 +2061,7 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             if (py < area.top) py = area.top;
             SetWindowPos(hwnd, NULL, px, py, wndW, wndH, SWP_NOZORDER | SWP_NOACTIVATE);
 
-            tempTextColor = Config::textColor;
-            tempOutlineColor = Config::outlineColor;
-            lstrcpyW(tempFontName, Config::fontName);
-            g_settingsReady = true; // Enable live preview from here on
+            LoadControls(hwnd); // Also enables live preview from here on
             break;
         }
 
@@ -1972,6 +2162,10 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             if (pDIS->CtlID == ID_BTN_CANCEL) { DrawDarkButton(pDIS, L(S_CANCEL)); return TRUE; }
             if (pDIS->CtlID == ID_BTN_RESET)  { DrawDarkButton(pDIS, L(S_DEFAULTS)); return TRUE; }
             if (pDIS->CtlID == ID_BTN_ID_FONT){ DrawDarkButton(pDIS, L(S_CHOOSE)); return TRUE; }
+            if (pDIS->CtlID == ID_BTN_PRESET_SAVE) { DrawDarkButton(pDIS, L(S_SAVE)); return TRUE; }
+            if (pDIS->CtlID == ID_BTN_PRESET_DEL)  { DrawDarkButton(pDIS, L(S_DELETE)); return TRUE; }
+            if (pDIS->CtlID == ID_BTN_EXPORT) { DrawDarkButton(pDIS, L(S_EXPORT_BTN)); return TRUE; }
+            if (pDIS->CtlID == ID_BTN_IMPORT) { DrawDarkButton(pDIS, L(S_IMPORT_BTN)); return TRUE; }
             if (pDIS->CtlID == ID_BTN_TEXT_COLOR || pDIS->CtlID == ID_BTN_OUTLINE_COLOR) {
                 HBRUSH hBrush = CreateSolidBrush(pDIS->CtlID == ID_BTN_TEXT_COLOR ? tempTextColor : tempOutlineColor);
                 FillRect(pDIS->hDC, &pDIS->rcItem, hBrush);
@@ -2026,6 +2220,16 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
                 break;
             }
 
+            if (HIWORD(wParam) == CBN_SELCHANGE && wmId == ID_COMBO_PRESET) {
+                WCHAR name[32];
+                int sel = (int)SendMessage((HWND)lParam, CB_GETCURSEL, 0, 0);
+                if (sel >= 0 && SendMessage((HWND)lParam, CB_GETLBTEXTLEN, sel, 0) < 32) {
+                    SendMessage((HWND)lParam, CB_GETLBTEXT, sel, (LPARAM)name);
+                    if (LoadPreset(name)) { LoadControls(hwnd); ApplyPreview(hwnd); }
+                }
+                break;
+            }
+
             if (HIWORD(wParam) == CBN_SELCHANGE && wmId == ID_COMBO_FORMAT) {
                 int sel = (int)SendMessage((HWND)lParam, CB_GETCURSEL, 0, 0);
                 HWND hEdit = GetDlgItem(hwnd, ID_EDIT_TIME_FORMAT);
@@ -2049,8 +2253,12 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
                 break;
             }
 
-            // IsDialogMessage turns Enter/Esc into these
-            if (wmId == IDOK) wmId = ID_BTN_SAVE;
+            // IsDialogMessage turns Enter/Esc into these. Enter while typing a
+            // preset name saves the preset, not the whole dialog.
+            if (wmId == IDOK) {
+                HWND f = GetFocus();
+                wmId = (f && GetParent(f) == GetDlgItem(hwnd, ID_COMBO_PRESET)) ? ID_BTN_PRESET_SAVE : ID_BTN_SAVE;
+            }
             else if (wmId == IDCANCEL) wmId = ID_BTN_CANCEL;
 
             switch(wmId) {
@@ -2120,63 +2328,60 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
                 }
                 case ID_BTN_SAVE: {
                     // Live preview already keeps Config in sync; apply once
-                    // more (final clamp) and persist.
+                    // more (final clamp) and persist. Language and startup
+                    // are not previewed: they take effect here.
+                    int lang = (int)SendDlgItemMessage(hwnd, ID_COMBO_LANG, CB_GETCURSEL, 0, 0);
+                    if (lang >= 0 && lang <= 2) Config::language = lang;
+                    ApplyLanguage(); // Before the redraw: day names follow it
                     ApplyPreview(hwnd);
                     SaveConfig();
+                    bool run = SendDlgItemMessage(hwnd, ID_CHK_STARTUP, BM_GETCHECK, 0, 0) == BST_CHECKED;
+                    if (run != IsStartupEnabled()) SetStartup(run);
                     DestroyWindow(hwnd);
                     break;
                 }
+                case ID_BTN_PRESET_SAVE: {
+                    WCHAR buf[32];
+                    const WCHAR* name = PresetName(hwnd, buf);
+                    if (!*name) { MessageBeep(MB_ICONWARNING); SetFocus(GetDlgItem(hwnd, ID_COMBO_PRESET)); break; }
+                    ApplyPreview(hwnd); // Config = what the dialog shows
+                    if (!SavePreset(name)) { MessageBeep(MB_ICONWARNING); break; }
+                    WCHAR keep[32];
+                    lstrcpyW(keep, name); // name points into buf; refilling clears the box
+                    FillPresetCombo(GetDlgItem(hwnd, ID_COMBO_PRESET));
+                    SetDlgItemTextW(hwnd, ID_COMBO_PRESET, keep);
+                    break;
+                }
+                case ID_BTN_PRESET_DEL: {
+                    WCHAR buf[32];
+                    const WCHAR* name = PresetName(hwnd, buf);
+                    if (!*name || !DeletePreset(name)) { MessageBeep(MB_ICONWARNING); break; }
+                    FillPresetCombo(GetDlgItem(hwnd, ID_COMBO_PRESET));
+                    break;
+                }
+                case ID_BTN_EXPORT:
+                    if (!ExportSettings(hwnd))
+                        MessageBox(hwnd, L(S_EXPORT_FAIL), L(S_TITLE), MB_OK | MB_ICONWARNING);
+                    break;
+                case ID_BTN_IMPORT:
+                    // Preview only: Save keeps it, Cancel reverts it
+                    switch (ImportSettings(hwnd, false)) {
+                        case 1: LoadControls(hwnd); ApplyPreview(hwnd); break;
+                        case 0: MessageBox(hwnd, L(S_IMPORT_FAIL), L(S_TITLE), MB_OK | MB_ICONWARNING); break;
+                        default: break; // Cancelled
+                    }
+                    break;
                 case ID_BTN_CANCEL:
                     RevertPreview(hwnd); // Undo live-preview changes
                     DestroyWindow(hwnd);
                     break;
-                case ID_BTN_RESET: {
-                    // Reset temp state + UI controls to defaults. The
-                    // EN_CHANGE/ApplyPreview flow previews it live; Cancel
-                    // still restores the pre-dialog snapshot.
-                    tempTextColor = Defaults::textColor;
-                    tempOutlineColor = Defaults::outlineColor;
-                    lstrcpyW(tempFontName, Defaults::fontName);
-
-                    TCHAR buf[32];
-                    FormatTo(buf, _T("%.1f"), Defaults::fontSize);
-                    SetWindowText(GetDlgItem(hwnd, ID_EDIT_FONT_SIZE), buf);
-
-                    FormatTo(buf, _T("%.1f"), Defaults::outlineWidth);
-                    SetWindowText(GetDlgItem(hwnd, ID_EDIT_OUTLINE_WIDTH), buf);
-
-                    SendMessage(GetDlgItem(hwnd, ID_TRACK_ANIM_SPEED), TBM_SETPOS, TRUE, Defaults::animDuration / 100);
-                    FormatTo(buf, _T("%.1fs"), Defaults::animDuration / 1000.0);
-                    SetWindowText(GetDlgItem(hwnd, ID_STATIC_DURATION_VAL), buf);
-
-                    SetWindowText(GetDlgItem(hwnd, ID_EDIT_OFFSET_X), _T("0.0"));
-                    SetWindowText(GetDlgItem(hwnd, ID_EDIT_OFFSET_Y), _T("0.0"));
-
-                    SendMessage(GetDlgItem(hwnd, ID_COMBO_FORMAT), CB_SETCURSEL,
-                                MatchFormatPreset(Defaults::timeFormat), 0);
-                    SendMessage(GetDlgItem(hwnd, ID_EDIT_TIME_FORMAT), EM_SETREADONLY, TRUE, 0);
-                    SetWindowText(GetDlgItem(hwnd, ID_EDIT_TIME_FORMAT), Defaults::timeFormat);
-
-                    SendMessage(GetDlgItem(hwnd, ID_COMBO_EFFECT), CB_SETCURSEL, 0, 0);
-                    SendMessage(GetDlgItem(hwnd, ID_COMBO_WEIGHT), CB_SETCURSEL, Defaults::fontWeight, 0);
-                    SendMessage(GetDlgItem(hwnd, ID_COMBO_CORNER), CB_SETCURSEL, 0, 0); // Bottom-right
-                    SendMessage(GetDlgItem(hwnd, ID_COMBO_MONITOR), CB_SETCURSEL, 0, 0); // Auto
-
-                    SendMessage(GetDlgItem(hwnd, ID_TRACK_FXPOWER), TBM_SETPOS, TRUE, Defaults::fxIntensity);
-                    FormatTo(buf, _T("%d%%"), Defaults::fxIntensity);
-                    SetWindowText(GetDlgItem(hwnd, ID_STATIC_FXPOWER_VAL), buf);
-
-                    SendMessage(GetDlgItem(hwnd, ID_TRACK_OPACITY), TBM_SETPOS, TRUE, Defaults::opacity);
-                    FormatTo(buf, _T("%d%%"), Defaults::opacity);
-                    SetWindowText(GetDlgItem(hwnd, ID_STATIC_OPACITY_VAL), buf);
-
-                    SetWindowText(GetDlgItem(hwnd, ID_STATIC_FONT_NAME), tempFontName);
-
-                    InvalidateRect(hColorBtn1, NULL, TRUE);
-                    InvalidateRect(hColorBtn2, NULL, TRUE);
+                case ID_BTN_RESET:
+                    // Previewed like any edit; Cancel still restores the
+                    // pre-dialog snapshot.
+                    ResetLookToDefaults();
+                    LoadControls(hwnd);
                     ApplyPreview(hwnd);
                     break;
-                }
             }
             break;
         }
@@ -2753,6 +2958,14 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
 
     case WM_COMMAND: {
         int wmId = LOWORD(wParam);
+        if (wmId >= ID_PRESET_FIRST && wmId < ID_PRESET_FIRST + kMaxPresets) {
+            if (LoadPreset(g_menuPresets[wmId - ID_PRESET_FIRST])) {
+                SaveConfig();
+                UpdateScreenMetrics();
+                RecalculateAll(hwnd);
+            }
+            return 0;
+        }
         switch (wmId) {
             case ID_MENU_EXIT:
                 RequestQuit(hwnd);
@@ -2806,7 +3019,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
                 break;
             case ID_MENU_IMPORT:
                 g_uiBusy = true;
-                switch (ImportSettings(hwnd)) {
+                switch (ImportSettings(hwnd, true)) {
                     case 1:
                         UpdateScreenMetrics();
                         RecalculateAll(hwnd);
