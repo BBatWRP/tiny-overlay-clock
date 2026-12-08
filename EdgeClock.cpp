@@ -303,8 +303,8 @@ enum StrId {
     S_MENU_EXPORT, S_MENU_IMPORT,
     S_FILE_FILTER, S_IMPORT_OK, S_IMPORT_FAIL, S_EXPORT_FAIL,
     S_MON_MISSING,
-    S_SEC_PRESET, S_SEC_GENERAL, S_DELETE, S_PRESET_HINT, S_MENU_PRESETS,
-    S_EXPORT_BTN, S_IMPORT_BTN,
+    S_PRESET, S_SEC_GENERAL, S_DELETE, S_PRESET_HINT, S_MENU_PRESETS,
+    S_EXPORT_BTN, S_IMPORT_BTN, S_SAVE_AS,
     S_COUNT
 };
 
@@ -327,8 +327,8 @@ static const WCHAR* kStrEN[S_COUNT] = {
     L"EdgeClock settings", L"Settings imported.", L"Could not read that settings file.",
     L"Could not write the settings file.",
     L"%s (not connected)",
-    L"PRESET", L"GENERAL", L"Delete", L"Preset name", L"Presets",
-    L"Export…", L"Import…"
+    L"Preset", L"GENERAL", L"Delete", L"Preset name", L"Presets",
+    L"Export…", L"Import…", L"Save as"
 };
 
 static const WCHAR* kStrTH[S_COUNT] = {
@@ -351,7 +351,7 @@ static const WCHAR* kStrTH[S_COUNT] = {
     L"เขียนไฟล์ตั้งค่าไม่ได้",
     L"%s (ไม่ได้เชื่อมต่อ)",
     L"พรีเซ็ต", L"ทั่วไป", L"ลบ", L"ชื่อพรีเซ็ต", L"พรีเซ็ต",
-    L"ส่งออก…", L"นำเข้า…"
+    L"ส่งออก…", L"นำเข้า…", L"บันทึกเป็น"
 };
 
 static const WCHAR** g_str = kStrEN;
@@ -1854,9 +1854,32 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
                 MK(_T("STATIC"), _T(""), 0, x, (y) + HDRH + 2, w, 1, sepId++); \
             } while (0)
 
-            // ================= LEFT COLUMN =================
+            // Content spans LX .. RE; margins match on both sides.
+            const int RE = RCX + RCW;
+
+            // ================= TOP BAR: whole configurations =================
+            // Presets and settings files both save/load everything at once,
+            // so they share one bar above the per-setting columns.
             // Controls are created empty; LoadControls fills them from Config.
             int y = 12;
+            LABEL(L(S_PRESET), LX, y, LLW);
+            // Editable: pick a name to load it, or type one and "Save as".
+            HWND hPreset = StyleControl(MK(_T("COMBOBOX"), _T(""),
+                WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, LCX, y, 130, 220, ID_COMBO_PRESET));
+            SetWindowTheme(hPreset, L"DarkMode_CFD", NULL);
+            SendMessage(hPreset, CB_LIMITTEXT, 31, 0);
+            SendMessage(hPreset, CB_SETCUEBANNER, 0, (LPARAM)L(S_PRESET_HINT));
+            FillPresetCombo(hPreset);
+            ODBTN(L(S_SAVE_AS), LCX + 136, y, 70, H, ID_BTN_PRESET_SAVE);
+            ODBTN(L(S_DELETE), LCX + 212, y, 60, H, ID_BTN_PRESET_DEL);
+            ODBTN(L(S_IMPORT_BTN), RE - 150, y, 72, H, ID_BTN_IMPORT);
+            ODBTN(L(S_EXPORT_BTN), RE - 72, y, 72, H, ID_BTN_EXPORT);
+            y += H + 12;
+            MK(_T("STATIC"), _T(""), 0, LX, y, RE - LX, 1, sepId++);
+            const int colTop = y + 14;
+
+            // ================= LEFT COLUMN =================
+            y = colTop;
             SECTION(L(S_SEC_TEXT), LX, y, LCX - LX + LCW);
             y += HDRH + 12;
 
@@ -1912,7 +1935,7 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             LABEL(L(S_FX_WIDTH), LX, y, LLW);
             EDIT(LCX, y, 52, ID_EDIT_OUTLINE_WIDTH);
             LABEL(L(S_FX_COLOR), LCX + 58, y, 48);
-            hColorBtn2 = ODBTN(_T(""), LCX + 108, y, 52, H, ID_BTN_OUTLINE_COLOR);
+            hColorBtn2 = ODBTN(_T(""), LCX + 108, y, 68, H, ID_BTN_OUTLINE_COLOR); // Right edge = Weight's
 
             y += GAP;
             // Effect intensity
@@ -1931,29 +1954,7 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             int leftBottom = y + GAP;
 
             // ================= RIGHT COLUMN =================
-            y = 12;
-            SECTION(L(S_SEC_PRESET), RX, y, RCX - RX + RCW);
-            y += HDRH + 12;
-            // Editable: pick a name to load it, or type one and Save.
-            HWND hPreset = StyleControl(MK(_T("COMBOBOX"), _T(""),
-                WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, RX, y, 130, 220, ID_COMBO_PRESET));
-            SetWindowTheme(hPreset, L"DarkMode_CFD", NULL);
-            SendMessage(hPreset, CB_LIMITTEXT, 31, 0);
-            SendMessage(hPreset, CB_SETCUEBANNER, 0, (LPARAM)L(S_PRESET_HINT));
-            FillPresetCombo(hPreset);
-            ODBTN(L(S_SAVE), RX + 134, y, 50, H, ID_BTN_PRESET_SAVE);
-            ODBTN(L(S_DELETE), RX + 188, y, 50, H, ID_BTN_PRESET_DEL);
-
-            y += GAP + 8;
-            SECTION(L(S_SEC_BEHAVIOR), RX, y, RCX - RX + RCW);
-            y += HDRH + 12;
-
-            LABEL(L(S_ANIM_SPEED), RX, y, RLW);
-            HWND hTrack = MK(TRACKBAR_CLASS, _T(""), WS_TABSTOP, RCX - 4, y, 108, 28, ID_TRACK_ANIM_SPEED);
-            SendMessage(hTrack, TBM_SETRANGE, TRUE, MAKELPARAM(0, 20));
-            StyleControl(MK(_T("STATIC"), _T(""), SS_CENTERIMAGE, RCX + 108, y, 52, H, ID_STATIC_DURATION_VAL));
-
-            y += GAP + 8;
+            y = colTop;
             SECTION(L(S_SEC_POSITION), RX, y, RCX - RX + RCW);
             y += HDRH + 12;
 
@@ -1998,6 +1999,15 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             EDIT(RCX + 92, y, 60, ID_EDIT_OFFSET_Y);
 
             y += GAP + 8;
+            SECTION(L(S_SEC_BEHAVIOR), RX, y, RCX - RX + RCW);
+            y += HDRH + 12;
+
+            LABEL(L(S_ANIM_SPEED), RX, y, RLW);
+            HWND hTrack = MK(TRACKBAR_CLASS, _T(""), WS_TABSTOP, RCX - 4, y, 108, 28, ID_TRACK_ANIM_SPEED);
+            SendMessage(hTrack, TBM_SETRANGE, TRUE, MAKELPARAM(0, 20));
+            StyleControl(MK(_T("STATIC"), _T(""), SS_CENTERIMAGE, RCX + 108, y, 52, H, ID_STATIC_DURATION_VAL));
+
+            y += GAP + 8;
             SECTION(L(S_SEC_GENERAL), RX, y, RCX - RX + RCW);
             y += HDRH + 12;
 
@@ -2014,17 +2024,17 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             SetWindowTheme(hLang, L"DarkMode_CFD", NULL);
             for (int i = 0; i < 3; ++i) SendMessage(hLang, CB_ADDSTRING, 0, (LPARAM)L(S_LANG_AUTO + i));
 
-            y += GAP;
-            ODBTN(L(S_EXPORT_BTN), RX, y, 115, H, ID_BTN_EXPORT);
-            ODBTN(L(S_IMPORT_BTN), RX + 123, y, 115, H, ID_BTN_IMPORT);
-
             int rightBottom = y + GAP;
 
-            // ================= BUTTON ROW =================
-            int by = (leftBottom > rightBottom ? leftBottom : rightBottom) + 6;
-            ODBTN(L(S_SAVE), RX + 6, by, 82, 30, ID_BTN_SAVE);
-            ODBTN(L(S_DEFAULTS), RX + 94, by, 82, 30, ID_BTN_RESET);
-            ODBTN(L(S_CANCEL), RX + 182, by, 82, 30, ID_BTN_CANCEL);
+            // ================= FOOTER =================
+            // Commit buttons right-aligned, primary first (Save, Cancel);
+            // Defaults sits apart on the left so it is never hit for Cancel.
+            int by = (leftBottom > rightBottom ? leftBottom : rightBottom);
+            MK(_T("STATIC"), _T(""), 0, LX, by, RE - LX, 1, sepId++);
+            by += 14;
+            ODBTN(L(S_DEFAULTS), LX, by, 90, 30, ID_BTN_RESET);
+            ODBTN(L(S_SAVE), RE - 170, by, 82, 30, ID_BTN_SAVE);
+            ODBTN(L(S_CANCEL), RE - 82, by, 82, 30, ID_BTN_CANCEL);
 
             #undef SECTION
             #undef ODBTN
@@ -2035,8 +2045,8 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
 
             // Size the window to the finished layout and centre it on the
             // monitor under the cursor (all in physical pixels).
-            g_dlgClientW96 = RX + 282;
-            g_dlgClientH96 = by + 30 + 14;
+            g_dlgClientW96 = RE + LX;
+            g_dlgClientH96 = by + 30 + 16;
             RECT rcNeed = { 0, 0, DS(g_dlgClientW96), DS(g_dlgClientH96) };
             AdjustRectForDpi(&rcNeed, hwnd, (UINT)QueryDpi(hwnd));
             int wndW = rcNeed.right - rcNeed.left;
@@ -2156,7 +2166,7 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             if (pDIS->CtlID == ID_BTN_CANCEL) { DrawDarkButton(pDIS, L(S_CANCEL)); return TRUE; }
             if (pDIS->CtlID == ID_BTN_RESET)  { DrawDarkButton(pDIS, L(S_DEFAULTS)); return TRUE; }
             if (pDIS->CtlID == ID_BTN_ID_FONT){ DrawDarkButton(pDIS, L(S_CHOOSE)); return TRUE; }
-            if (pDIS->CtlID == ID_BTN_PRESET_SAVE) { DrawDarkButton(pDIS, L(S_SAVE)); return TRUE; }
+            if (pDIS->CtlID == ID_BTN_PRESET_SAVE) { DrawDarkButton(pDIS, L(S_SAVE_AS)); return TRUE; }
             if (pDIS->CtlID == ID_BTN_PRESET_DEL)  { DrawDarkButton(pDIS, L(S_DELETE)); return TRUE; }
             if (pDIS->CtlID == ID_BTN_EXPORT) { DrawDarkButton(pDIS, L(S_EXPORT_BTN)); return TRUE; }
             if (pDIS->CtlID == ID_BTN_IMPORT) { DrawDarkButton(pDIS, L(S_IMPORT_BTN)); return TRUE; }

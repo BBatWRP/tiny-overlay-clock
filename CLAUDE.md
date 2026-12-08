@@ -429,16 +429,24 @@ step). Leaks: none; handles/GDI/USER flat over 4.8 h uptime.
 ## v1.9 — named presets, General section, face-only font picker (2026-12-08)
 Exe 94,720 → 101,888 bytes (presets, dialog sections, shared settings text).
 
-Settings gained **PRESET** (top right) and **GENERAL** (bottom right):
+Settings layout (after a UI pass the same day): a **top bar** for whole
+configurations — Preset [name] [Save as] [Delete] ··· [Import…] [Export…] —
+then two columns (TEXT/EFFECT | POSITION/BEHAVIOR/GENERAL), then a **footer**
+with Defaults on the left and Save, Cancel right-aligned (primary first).
+Reasons: presets and settings files both load/save everything, so they sit
+together above the per-setting controls; the preset button says "Save as" so
+there is only one "Save"; Defaults no longer sits between Save and Cancel.
+All content spans `LX .. RE` (`RE = RCX + RCW`) so both margins are 16 px.
+Checked in English and Thai (the longer Thai labels fit).
 - Preset combo is editable (`CBS_DROPDOWN`, 31 chars): picking a name loads it
   as a live preview (Cancel reverts); typing a name + Save stores the dialog's
-  current look (same name overwrites); Delete removes the typed/selected name.
+  current look via "Save as" (same name overwrites); Delete removes the typed/selected name.
   Enter while typing a name saves the preset, not the dialog. Each preset is
   one REG_SZ under `HKCU\Software\EdgeClock\Presets`, holding the Export text
   **without** `Language` (a look should not switch the UI language). The tray
   gets a "Presets" submenu (ids `ID_PRESET_FIRST`+, at most `kMaxPresets` = 32)
   that loads and saves in one click.
-- GENERAL: Run on Startup, Language, Export…/Import…. Startup and language
+- GENERAL: Run on Startup, Language. Startup and language
   take effect on Save only. Import from the dialog is a preview
   (`ImportSettings(owner, false)`: Config only, no `SaveConfig`/`ApplyLanguage`),
   so Cancel reverts it; `g_cfgSnapshot` now includes `language` for that.
