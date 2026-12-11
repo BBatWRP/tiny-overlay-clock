@@ -137,6 +137,15 @@ minute render, trimmed at once); WS 712 KB is mostly shared DLL pages; commit
 below. On this machine Windhawk injects windhawk.dll + libc++/libunwind (and
 its threads) into every process: exclude them before blaming EdgeClock.
 
+**CPU re-measured v1.14.1 (same day), visible, cursor mid-screen:** 17-58
+Mcycles/min (QueryProcessCycleTime, three 60 s runs; ~0.01-0.03% of one core),
+main thread ~4 context switches/s, the other threads 0. Cost is timer 1's
+500 ms hover poll + the per-minute render/trim. Both remaining cuts are trades,
+not wins: a longer far-poll (hover-hide reacts later to a fast flick toward
+the clock; distance-scaled intervals only help when the cursor is > ~1200 px
+away), or dropping the per-render trim (-2.7 Mcycles/min, RAM ~167 KB ->
+~2 MB). Hover needs polling: there is no cheap cursor event (see v1.8 flood).
+
 **Untried, and a real trade-off:** replacing GDI+ with plain GDI
 (`BeginPath`/`StrokeAndFillPath`). It would remove gdiplus.dll's resident heap
 entirely, but GDI does not antialias paths the way GDI+ does, so glyph quality
