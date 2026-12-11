@@ -130,6 +130,13 @@ returns GDI+'s heap pages — while nearly doubling CPU (78 ms → 141 ms per 15
 `GdiplusEnsure()` remains as a one-time lazy init; there is deliberately no
 matching release.
 
+**Re-measured v1.14.1 (2026-12-11), visible, 65 s at 1 Hz:** private working
+set (Task Manager's "Memory") min 96 / avg 167 / max 576 KB (the max is the
+minute render, trimmed at once); WS 712 KB is mostly shared DLL pages; commit
+2.7 MB is trimmed out, not resident. Nothing left to cut without the GDI trade
+below. On this machine Windhawk injects windhawk.dll + libc++/libunwind (and
+its threads) into every process: exclude them before blaming EdgeClock.
+
 **Untried, and a real trade-off:** replacing GDI+ with plain GDI
 (`BeginPath`/`StrokeAndFillPath`). It would remove gdiplus.dll's resident heap
 entirely, but GDI does not antialias paths the way GDI+ does, so glyph quality
