@@ -24,5 +24,6 @@ if %errorlevel% neq 0 (
     exit /b %errorlevel%
 )
 echo Compilation successful! EdgeClock.exe created.
+call "%~dp0sign.bat" EdgeClock.exe
 if exist resource.o del resource.o
 if not defined NOPAUSE pause

@@ -65,7 +65,8 @@ All settings stored in Windows Registry at `HKEY_CURRENT_USER\Software\EdgeClock
 windres EdgeClock.rc -o resource.o
 g++ -o EdgeClock.exe EdgeClock.cpp resource.o -Os -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections -Wl,--gc-sections -s -lgdi32 -luser32 -lgdiplus -lcomdlg32 -lole32 -luuid -mwindows -ldwmapi -lcomctl32 -luxtheme -static
 ```
-Or run `build.bat` (the line above without its warning flags). Requires MinGW with `g++` and `windres`.
+Or run `build.bat` (the line above without its warning flags). For a release
+run `package.bat`: build + signed installer in `Output\`. Requires MinGW with `g++` and `windres`.
 
 `build.bat` compiles with `-Wall -Wextra` and the tree is warning-clean, so any
 warning that appears is new and worth reading.
@@ -180,6 +181,9 @@ with CRLF endings: a UTF-8 em dash in a `REM` line once made `cmd` print
 | `EdgeClock.iss` | Inno Setup installer script |
 | `build.bat` | One-click build script |
 | `check.bat` | Pre-release checks (4 stages, see above) |
+| `sign.bat` | Authenticode-signs one file with the EdgeClock key (skips if the key is absent) |
+| `package.bat` | Release build: signed exe, then signed installer + uninstaller |
+| `EdgeClock_codesign.cer` | Public half of the signing key (for checking signatures; no private key) |
 | `tests/selftest.cpp` | Offline logic self-test, run by `check.bat` |
 | `clock_23989.ico` | Application icon — 16/20/24/32/40/48/64/128 px, so the tray gets an exact size at every DPI. 16–32 px are uncompressed 32bpp DIB (AND mask from alpha), 40+ PNG: user32 decodes PNG frames through WIC, which loaded IconCodecService + WindowsCodecs for the life of the process (~170 KB). Keep the small frames DIB. |
 
@@ -521,3 +525,23 @@ Clock side: `OnUpdateResult` shows a balloon once per version (click =
 opens the release page instead. Release asset names must stay
 `EdgeClockSetup_vX.Y.Z.exe` and tags `vX.Y.Z`, or every installed copy stops
 updating. Installer is unsigned: integrity rests on HTTPS to github.com.
+
+## v1.14 — signed releases (2026-12-11)
+`EdgeClock.exe`, the setup and its uninstaller are Authenticode-signed
+(SHA-256, DigiCert RFC 3161 timestamp) by a **self-issued** key,
+`CN=EdgeClock (BBatWRP)`, SHA-1 thumbprint `70B5BE01…743B`, valid to 2041. Its
+private key exists only in this Windows user's store (`Cert:\CurrentUser\My`):
+**lose it and installed copies can never update again** (they only accept
+that key). Back it up as a password-protected PFX kept off this machine.
+Because Windows does not trust the root, UAC/SmartScreen still say "Unknown
+publisher"; a CA-issued certificate is the only fix for that.
+The updater (`VerifyInstallerSignature`, wintrust/crypt32 loaded in the child
+only) accepts a file only if its signature verifies (`WinVerifyTrust` gives
+success or an untrusted-root/chaining error, never a bad digest) **and** the
+signer's SHA-256 is in `kUpdSigners`. A Windows-trusted chain alone is not
+accepted. To change keys: ship a release signed with the old key whose
+`kUpdSigners` lists both, then switch. Verified: good → accept; one flipped
+byte, unsigned, and a look-alike key with the same subject → reject.
+Inno quoting gotcha: `cmd /c` strips the first and last quote, so the sign
+tool is `cmd /c $q$q…sign.bat$q $f$q`. Scripts call siblings via `%~dp0`:
+`cmd` here does not search the current directory.

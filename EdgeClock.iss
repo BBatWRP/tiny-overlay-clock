@@ -30,6 +30,12 @@ UsedUserAreasWarning=no
 ; x64 build under emulation, which "x64os" would exclude.
 ArchitecturesInstallIn64BitMode=x64compatible
 DisableDirPage=no
+#ifdef Sign
+; package.bat defines Sign and the "edgesign" tool (sign.bat). The updater
+; refuses a setup that is not signed with this key.
+SignTool=edgesign
+SignedUninstaller=yes
+#endif
 
 [Files]
 Source: "EdgeClock.exe"; DestDir: "{app}"; Flags: ignoreversion

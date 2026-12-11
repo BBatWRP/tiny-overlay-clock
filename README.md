@@ -33,7 +33,7 @@ EdgeClock blends seamlessly into your desktop environment, providing time withou
   * **Colors**: Personalize the text and outline colors to match your wallpaper.
   * **Animation Control**: Adjust the slide duration — time-based easing stays smooth even under heavy CPU load.
   * **Positioning**: Fine-tune the X and Y offsets with a slider (±100 px) or type any value for precise alignment.
-* **Automatic Updates**: Once a day EdgeClock checks GitHub for a new release and shows a notification; one click downloads and installs it (the clock restarts by itself). You can also pick **Check for Updates** in the tray menu. The check runs in a separate short-lived process, so the clock itself stays as light as before.
+* **Automatic Updates**: Once a day EdgeClock checks GitHub for a new release and shows a notification; one click downloads and installs it (the clock restarts by itself). You can also pick **Check for Updates** in the tray menu. The check runs in a separate short-lived process, so the clock itself stays as light as before. Every release is digitally signed, and the updater only installs a file carrying EdgeClock's own signature, so a tampered or substituted download is refused.
 * **Single Instance Lock**: Ensures only one clock process runs at a time to prevent resource overlap.
 * **Zero Dependencies**: Built pure and statically linked—no heavy frameworks like .NET or Electron required.
 

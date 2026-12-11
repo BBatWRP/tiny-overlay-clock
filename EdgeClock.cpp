@@ -20,6 +20,8 @@
 #include <dwmapi.h>
 #include <uxtheme.h>
 #include <dwrite.h> // Interfaces only; dwrite.dll is reached via GetProcAddress
+#include <wintrust.h> // Types only; wintrust.dll is loaded by the update child
+#include <softpub.h>
 
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
@@ -1512,6 +1514,62 @@ void OnUpdateResult(DWORD latest, bool manual) {
     }
 }
 
+// SHA-256 of the certificates allowed to sign an installer the updater runs
+// (sign.bat's key, EdgeClock_codesign.cer). To move to another key, first
+// ship a release signed with the OLD key that lists both, or every installed
+// copy refuses the new installers.
+static const BYTE kUpdSigners[][32] = {
+    { 0x05, 0xA1, 0x00, 0x06, 0xA1, 0x19, 0x5B, 0x4C, 0x10, 0xCB, 0xCB, 0x72, 0x11, 0xFC, 0x7C, 0x46,
+      0x1F, 0x47, 0x6D, 0x25, 0x94, 0x7C, 0xD3, 0xD5, 0x4F, 0xD1, 0x31, 0xCC, 0x95, 0xD0, 0xD2, 0xC9 },
+};
+
+// Authenticode check of a downloaded installer: the file's signature must be
+// intact AND its signer must be one of kUpdSigners. The key is self-issued, so
+// Windows reports an untrusted root; that result still means the hash and
+// signature verified, and the pin is what establishes trust here. A
+// Windows-trusted chain alone is not enough: anyone can buy one.
+bool VerifyInstallerSignature(const WCHAR* file) {
+    typedef LONG (WINAPI *WinVerifyTrustFn)(HWND, GUID*, LPVOID);
+    typedef CRYPT_PROVIDER_DATA* (WINAPI *ProvDataFn)(HANDLE);
+    typedef CRYPT_PROVIDER_SGNR* (WINAPI *ProvSignerFn)(CRYPT_PROVIDER_DATA*, DWORD, BOOL, DWORD);
+    typedef BOOL (WINAPI *CertPropFn)(PCCERT_CONTEXT, DWORD, void*, DWORD*);
+    HMODULE wt = LoadLibraryW(L"wintrust.dll");
+    HMODULE cr = LoadLibraryW(L"crypt32.dll");
+    WinVerifyTrustFn verify = wt ? (WinVerifyTrustFn)(void*)GetProcAddress(wt, "WinVerifyTrust") : NULL;
+    ProvDataFn provData = wt ? (ProvDataFn)(void*)GetProcAddress(wt, "WTHelperProvDataFromStateData") : NULL;
+    ProvSignerFn provSigner = wt ? (ProvSignerFn)(void*)GetProcAddress(wt, "WTHelperGetProvSignerFromChain") : NULL;
+    CertPropFn certProp = cr ? (CertPropFn)(void*)GetProcAddress(cr, "CertGetCertificateContextProperty") : NULL;
+    bool ok = false;
+    if (verify && provData && provSigner && certProp) {
+        WINTRUST_FILE_INFO fi = { sizeof(fi) };
+        fi.pcwszFilePath = file;
+        WINTRUST_DATA wd = { sizeof(wd) };
+        wd.dwUIChoice = WTD_UI_NONE;
+        wd.fdwRevocationChecks = WTD_REVOKE_NONE;
+        wd.dwUnionChoice = WTD_CHOICE_FILE;
+        wd.pFile = &fi;
+        wd.dwStateAction = WTD_STATEACTION_VERIFY;
+        GUID action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+        LONG r = verify((HWND)INVALID_HANDLE_VALUE, &action, &wd);
+        if (r == ERROR_SUCCESS || r == (LONG)CERT_E_UNTRUSTEDROOT || r == (LONG)CERT_E_CHAINING) {
+            CRYPT_PROVIDER_DATA* pd = provData(wd.hWVTStateData);
+            CRYPT_PROVIDER_SGNR* sg = pd ? provSigner(pd, 0, FALSE, 0) : NULL;
+            if (sg && sg->csCertChain && sg->pasCertChain && sg->pasCertChain[0].pCert) {
+                BYTE hash[32];
+                DWORD cb = sizeof(hash);
+                if (certProp(sg->pasCertChain[0].pCert, 107 /*CERT_SHA256_HASH_PROP_ID*/, hash, &cb) && cb == 32)
+                    for (size_t i = 0; i < ARRAYSIZE(kUpdSigners) && !ok; ++i)
+                        ok = !memcmp(hash, kUpdSigners[i], 32);
+            }
+        }
+        wd.dwStateAction = WTD_STATEACTION_CLOSE;
+        verify((HWND)INVALID_HANDLE_VALUE, &action, &wd);
+    }
+    if (cr) FreeLibrary(cr);
+    if (wt) FreeLibrary(wt);
+    return ok;
+}
+
 // --- Child process side (no window, no tray, no mutex) ---
 typedef HRESULT (WINAPI *URLDownloadToFileWFn)(LPUNKNOWN, LPCWSTR, LPCWSTR, DWORD, LPVOID);
 
@@ -1578,6 +1636,8 @@ int RunUpdateChild(const char* cmd) {
                 CloseHandle(h);
             }
         }
+        // Not ours (or tampered with): delete it rather than run it.
+        if (ok && !VerifyInstallerSignature(file)) { ok = false; DeleteFileW(file); Log("Update refused: installer signature is not EdgeClock's."); }
         if (ok) {
             // /SILENT shows the progress window; admin install, so Windows asks
             // first (UAC). The installer closes this clock and starts the new one.
