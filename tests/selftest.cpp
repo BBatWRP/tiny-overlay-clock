@@ -172,6 +172,14 @@ int main() {
     CHECK(OffsetFromSlider(kOffsetSlide) == 100 && OffsetFromSlider(-kOffsetSlide) == -100);
     CHECK(SliderFromOffset(4000) == kOffsetSlide && SliderFromOffset(-4000) == -kOffsetSlide);
 
+    // Update check: tag parsing and ordering
+    CHECK(ParseVersionTag("v1.12.1") == PackVersion(1, 12, 1));
+    CHECK(ParseVersionTag("\":\"v2.0.10\",") == PackVersion(2, 0, 10));
+    CHECK(ParseVersionTag("v1.13.0") > ParseVersionTag("v1.12.9"));
+    CHECK(ParseVersionTag("v1.2.10") > ParseVersionTag("v1.2.9"));
+    CHECK(ParseVersionTag("v1.12") == 0 && ParseVersionTag("1.2.3") == 0 && ParseVersionTag("v1.x.3") == 0);
+    CHECK(ParseVersionTag("v1.300.0") == 0 && ParseVersionTag("v99999999.1.1") == 0);
+
     if (g_fail) { printf("%d check(s) failed\n", g_fail); return 1; }
     printf("selftest: all checks passed\n");
     return 0;

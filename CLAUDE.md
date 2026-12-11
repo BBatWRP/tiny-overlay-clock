@@ -42,6 +42,8 @@ Line numbers drift with every change — search for the name instead.
   frame wakeups; left at 16 on purpose.
 - **Timer 4** (100ms, only during exit): `RequestQuit` retry while a modal is
   being closed. Never armed otherwise.
+- **Timer 5** (60 s after start, then 24 h): update check. Only spawns
+  `EdgeClock.exe /checkupdate`; one wakeup a day.
 
 While manually hidden all three timers are off: the process sleeps in
 `GetMessage` until a tray click or a WinEvent.
@@ -499,3 +501,23 @@ range needs `TBM_SETRANGEMIN/MAX`: `MAKELPARAM(-100, 100)` overflows.
 v1.12.1: the mapping is quadratic (`OffsetFromSlider`/`SliderFromOffset`, integer px):
 linear skipped -2, -3 while dragging (201 positions on ~90 px). The box→slider sync
 leaves the thumb alone if it already maps to the value, or dragging jitters. Self-tested.
+
+## v1.13 — automatic updates (2026-12-11)
+For people the clock is shared with. **All network work is in a child process**
+(`RunUpdateChild`, selected in `WinMain` by a `/` command line before the
+mutex): urlmon/WinINet/TLS never load into the clock, which only arms timer 5
+and calls `SpawnSelf`. Child modes:
+- `/checkupdate [manual]`: deletes old `%TEMP%\EdgeClockSetup_v*.exe`, fetches
+  `api.github.com/repos/BBatWRP/tiny-overlay-clock/releases/latest` (query
+  string defeats the WinINet cache), parses `tag_name` (`ParseVersionTag`),
+  posts `WM_APP_UPD_RESULT` (wParam = packed version or 0, lParam = manual).
+- `/update <packed>`: downloads `EdgeClockSetup_vX.Y.Z.exe` from the release,
+  checks `MZ` + size, runs it `/SILENT` (admin, so UAC asks; the installer's
+  own close/restart handles the running clock).
+Clock side: `OnUpdateResult` shows a balloon once per version (click =
+`StartUpdate`, `NIN_BALLOONUSERCLICK`); the tray item reads "Update to vX" or
+"Check for Updates". Own version comes from the exe's VS_FIXEDFILEINFO
+(`OwnVersion`, no version.dll). Portable copy (no `unins000.exe` beside it):
+opens the release page instead. Release asset names must stay
+`EdgeClockSetup_vX.Y.Z.exe` and tags `vX.Y.Z`, or every installed copy stops
+updating. Installer is unsigned: integrity rests on HTTPS to github.com.

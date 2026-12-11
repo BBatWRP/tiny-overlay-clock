@@ -316,6 +316,7 @@ enum StrId {
     S_UI_THEME, S_THEME_SYS, S_THEME_DARK, S_THEME_LIGHT,
     S_ACCENT, S_ACC_WIN, S_ACC_BLUE, S_ACC_TEAL, S_ACC_PURPLE, S_ACC_PINK, S_ACC_ORANGE,
     S_CT_CLASSIC, S_CT_INK, S_CT_MINT, S_CT_SKY, S_CT_AMBER, S_CT_ROSE, S_CT_LAVENDER,
+    S_MENU_CHECK_UPD, S_MENU_UPDATE_TO, S_UPD_AVAILABLE, S_UPD_LATEST, S_UPD_FAILED,
     S_COUNT
 };
 
@@ -342,7 +343,11 @@ static const WCHAR* kStrEN[S_COUNT] = {
     L"Export…", L"Import…", L"Save as",
     L"Theme", L"Follow Windows", L"Dark", L"Light",
     L"Accent", L"Windows accent", L"Blue", L"Teal", L"Purple", L"Pink", L"Orange",
-    L"Classic", L"Ink", L"Mint", L"Sky", L"Amber", L"Rose", L"Lavender"
+    L"Classic", L"Ink", L"Mint", L"Sky", L"Amber", L"Rose", L"Lavender",
+    L"Check for Updates", L"Update to v%d.%d.%d",
+    L"EdgeClock v%d.%d.%d is available. Click here to update.",
+    L"You have the latest version (v%d.%d.%d).",
+    L"Could not reach the update server. Try again later."
 };
 
 static const WCHAR* kStrTH[S_COUNT] = {
@@ -368,7 +373,11 @@ static const WCHAR* kStrTH[S_COUNT] = {
     L"ส่งออก…", L"นำเข้า…", L"บันทึกเป็น",
     L"ธีม", L"ตาม Windows", L"มืด", L"สว่าง",
     L"สีเน้น", L"สีของ Windows", L"ฟ้า", L"เขียวน้ำทะเล", L"ม่วง", L"ชมพู", L"ส้ม",
-    L"คลาสสิก", L"หมึก", L"มินต์", L"ฟ้าใส", L"อำพัน", L"กุหลาบ", L"ลาเวนเดอร์"
+    L"คลาสสิก", L"หมึก", L"มินต์", L"ฟ้าใส", L"อำพัน", L"กุหลาบ", L"ลาเวนเดอร์",
+    L"ตรวจหาอัปเดต", L"อัปเดตเป็น v%d.%d.%d",
+    L"EdgeClock v%d.%d.%d พร้อมแล้ว คลิกที่นี่เพื่ออัปเดต",
+    L"ใช้เวอร์ชันล่าสุดอยู่แล้ว (v%d.%d.%d)",
+    L"เชื่อมต่อเซิร์ฟเวอร์อัปเดตไม่ได้ ลองใหม่ภายหลัง"
 };
 
 static const WCHAR** g_str = kStrEN;
@@ -406,6 +415,7 @@ inline const WCHAR* L(int id) { return g_str[id]; }
 #define ID_MENU_SETTINGS 2008
 #define ID_MENU_EXPORT 2009
 #define ID_MENU_IMPORT 2010
+#define ID_MENU_UPDATE 2014
 #define ID_LANG_AUTO 2011
 #define ID_LANG_EN 2012
 #define ID_LANG_TH 2013
@@ -1380,6 +1390,213 @@ int ImportSettings(HWND owner, bool persist) {
 
 WCHAR g_menuPresets[kMaxPresets][32]; // Names behind the tray's Presets submenu ids
 
+// =============================================================
+//   UPDATES
+// =============================================================
+// All network work runs in a short-lived child process (EdgeClock.exe
+// /checkupdate or /update), never in the clock: urlmon/WinINet/TLS would
+// otherwise stay mapped in a process that idles at < 1 MB. The clock itself
+// only arms timer 5 (once a day) and spawns the child. The child posts the
+// result back: WM_APP_UPD_RESULT (wParam = latest packed version or 0 on
+// failure, lParam = 1 if the user asked).
+#define WM_APP_UPD_RESULT (WM_APP + 2)
+#define kUpdRepo L"BBatWRP/tiny-overlay-clock"
+static const UINT kUpdFirstDelay = 60 * 1000;      // After start: let login settle
+static const UINT kUpdInterval = 24 * 3600 * 1000; // Then daily
+
+DWORD g_updLatest = 0;   // Newest version seen on GitHub (packed), 0 = unknown
+DWORD g_updNotified = 0; // Balloon already shown for this version
+bool g_balloonIsUpdate = false;
+
+// Packed version: major << 16 | minor << 8 | patch (minor/patch < 256).
+DWORD PackVersion(DWORD major, DWORD minor, DWORD patch) {
+    return (minor > 255 || patch > 255) ? 0 : (major << 16) | (minor << 8) | patch;
+}
+
+// "...v1.12.3..." -> packed; 0 when there is no vX.Y.Z.
+DWORD ParseVersionTag(const char* s) {
+    s = strchr(s, 'v');
+    if (!s) return 0;
+    DWORD part[3] = {0, 0, 0};
+    ++s;
+    for (int i = 0; i < 3; ++i) {
+        if (*s < '0' || *s > '9') return 0;
+        while (*s >= '0' && *s <= '9') { part[i] = part[i] * 10 + (*s - '0'); if (part[i] > 9999) return 0; ++s; }
+        if (i < 2 && *s++ != '.') return 0;
+    }
+    return PackVersion(part[0], part[1], part[2]);
+}
+
+// This exe's FILEVERSION, from its own version resource (no version.dll).
+DWORD OwnVersion() {
+    HRSRC r = FindResource(NULL, MAKEINTRESOURCE(1), RT_VERSION);
+    HGLOBAL g = r ? LoadResource(NULL, r) : NULL;
+    const BYTE* p = g ? (const BYTE*)LockResource(g) : NULL;
+    if (!p) return 0;
+    DWORD n = SizeofResource(NULL, r);
+    for (DWORD i = 0; i + sizeof(VS_FIXEDFILEINFO) <= n; i += 4) {
+        const VS_FIXEDFILEINFO* f = (const VS_FIXEDFILEINFO*)(p + i);
+        if (f->dwSignature == 0xFEEF04BD)
+            return PackVersion(HIWORD(f->dwFileVersionMS), LOWORD(f->dwFileVersionMS), HIWORD(f->dwFileVersionLS));
+    }
+    return 0;
+}
+
+// Installed copy (Inno Setup's uninstaller beside the exe) or a portable one.
+bool IsInstalledCopy() {
+    WCHAR path[MAX_PATH];
+    DWORD n = GetModuleFileNameW(NULL, path, MAX_PATH);
+    WCHAR* slash = wcsrchr(path, L'\\');
+    if (!n || n >= MAX_PATH || !slash || slash - path + 14 >= MAX_PATH) return false;
+    wcscpy(slash + 1, L"unins000.exe");
+    return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+}
+
+void SpawnSelf(const WCHAR* args) {
+    WCHAR exe[MAX_PATH], cmd[MAX_PATH + 64];
+    DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
+    if (!n || n >= MAX_PATH) return;
+    FormatTo(cmd, L"\"%s\" %s", exe, args);
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    if (CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+}
+
+void ShowBalloon(const WCHAR* text, bool isUpdate) {
+    NOTIFYICONDATA b = nid; // Copy: nid's flags are re-used by NIM_ADD after an Explorer restart
+    b.uFlags = NIF_INFO;
+    wcsncpy(b.szInfo, text, ARRAYSIZE(b.szInfo) - 1);
+    b.szInfo[ARRAYSIZE(b.szInfo) - 1] = L'\0';
+    wcscpy(b.szInfoTitle, L"EdgeClock");
+    b.dwInfoFlags = NIIF_INFO;
+    g_balloonIsUpdate = isUpdate;
+    Shell_NotifyIcon(NIM_MODIFY, &b);
+}
+
+// Newer release known: installed copies run the installer (it closes and
+// restarts the clock); a portable copy opens the release page instead.
+void StartUpdate() {
+    if (g_updLatest <= OwnVersion()) return;
+    WCHAR arg[48];
+    if (IsInstalledCopy()) {
+        FormatTo(arg, L"/update %lu", g_updLatest);
+        SpawnSelf(arg);
+    } else {
+        WCHAR url[160];
+        FormatTo(url, L"https://github.com/" kUpdRepo L"/releases/tag/v%lu.%lu.%lu",
+                 g_updLatest >> 16, (g_updLatest >> 8) & 255, g_updLatest & 255);
+        ShellExecuteW(NULL, L"open", url, NULL, NULL, SW_SHOWNORMAL);
+    }
+}
+
+void OnUpdateResult(DWORD latest, bool manual) {
+    WCHAR msg[160];
+    DWORD own = OwnVersion();
+    if (!latest) {
+        if (manual) ShowBalloon(L(S_UPD_FAILED), false);
+        return;
+    }
+    g_updLatest = latest;
+    if (latest > own) {
+        if (manual || g_updNotified != latest) {
+            FormatTo(msg, L(S_UPD_AVAILABLE), latest >> 16, (latest >> 8) & 255, latest & 255);
+            ShowBalloon(msg, true);
+            g_updNotified = latest;
+        }
+    } else if (manual) {
+        FormatTo(msg, L(S_UPD_LATEST), own >> 16, (own >> 8) & 255, own & 255);
+        ShowBalloon(msg, false);
+    }
+}
+
+// --- Child process side (no window, no tray, no mutex) ---
+typedef HRESULT (WINAPI *URLDownloadToFileWFn)(LPUNKNOWN, LPCWSTR, LPCWSTR, DWORD, LPVOID);
+
+static bool Download(URLDownloadToFileWFn dl, const WCHAR* url, const WCHAR* file) {
+    DeleteFileW(file);
+    return SUCCEEDED(dl(NULL, url, file, 0, NULL));
+}
+
+// Returns the process exit code; the clock never waits on it.
+int RunUpdateChild(const char* cmd) {
+    WCHAR tmp[MAX_PATH], file[MAX_PATH + 40], url[200];
+    DWORD tn = GetTempPathW(MAX_PATH, tmp);
+    if (!tn || tn >= MAX_PATH - 40) return 1;
+    HMODULE um = LoadLibraryW(L"urlmon.dll");
+    URLDownloadToFileWFn dl = um ? (URLDownloadToFileWFn)(void*)GetProcAddress(um, "URLDownloadToFileW") : NULL;
+    HWND clock = FindWindowEx(NULL, NULL, _T("EdgeClockTray"), _T("Edge Clock"));
+    int rc = 1;
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+
+    if (!strncmp(cmd, "/checkupdate", 12)) {
+        bool manual = strstr(cmd, "manual") != NULL;
+        DWORD latest = 0;
+        // Installers from earlier updates (each is ~2 MB in %TEMP%)
+        FormatTo(file, L"%sEdgeClockSetup_v*.exe", tmp);
+        WIN32_FIND_DATAW fd;
+        HANDLE fh = FindFirstFileW(file, &fd);
+        if (fh != INVALID_HANDLE_VALUE) {
+            do { FormatTo(file, L"%s%s", tmp, fd.cFileName); DeleteFileW(file); } while (FindNextFileW(fh, &fd));
+            FindClose(fh);
+        }
+        // The query string defeats WinINet's cache.
+        FormatTo(url, L"https://api.github.com/repos/" kUpdRepo L"/releases/latest?t=%lu", GetTickCount());
+        FormatTo(file, L"%sEdgeClock_latest.json", tmp);
+        if (dl && Download(dl, url, file)) {
+            HANDLE h = CreateFileW(file, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+            if (h != INVALID_HANDLE_VALUE) {
+                char buf[4096];
+                DWORD got = 0;
+                ReadFile(h, buf, sizeof(buf) - 1, &got, NULL);
+                CloseHandle(h);
+                buf[got] = '\0';
+                const char* tag = strstr(buf, "\"tag_name\"");
+                if (tag) latest = ParseVersionTag(tag + 10);
+            }
+            DeleteFileW(file);
+        }
+        if (clock) PostMessage(clock, WM_APP_UPD_RESULT, latest, manual ? 1 : 0);
+        rc = latest ? 0 : 1;
+    } else if (!strncmp(cmd, "/update ", 8)) {
+        DWORD v = strtoul(cmd + 8, NULL, 10);
+        DWORD M = v >> 16, m = (v >> 8) & 255, p = v & 255;
+        FormatTo(url, L"https://github.com/" kUpdRepo L"/releases/download/v%lu.%lu.%lu/EdgeClockSetup_v%lu.%lu.%lu.exe",
+                 M, m, p, M, m, p);
+        FormatTo(file, L"%sEdgeClockSetup_v%lu.%lu.%lu.exe", tmp, M, m, p);
+        bool ok = false;
+        if (v && dl && Download(dl, url, file)) {
+            HANDLE h = CreateFileW(file, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+            if (h != INVALID_HANDLE_VALUE) {
+                char mz[2] = {0, 0};
+                DWORD got = 0;
+                ReadFile(h, mz, 2, &got, NULL);
+                LARGE_INTEGER size;
+                ok = got == 2 && mz[0] == 'M' && mz[1] == 'Z' && GetFileSizeEx(h, &size) && size.QuadPart > 100000;
+                CloseHandle(h);
+            }
+        }
+        if (ok) {
+            // /SILENT shows the progress window; admin install, so Windows asks
+            // first (UAC). The installer closes this clock and starts the new one.
+            SHELLEXECUTEINFOW se = { sizeof(se) };
+            se.lpVerb = L"open";
+            se.lpFile = file;
+            se.lpParameters = L"/SILENT /SUPPRESSMSGBOXES /NORESTART";
+            se.nShow = SW_SHOWNORMAL;
+            ok = ShellExecuteExW(&se) != FALSE;
+            if (!ok && GetLastError() == ERROR_CANCELLED) rc = 0; // User said No to UAC
+        }
+        if (ok) rc = 0;
+        else if (rc && clock) PostMessage(clock, WM_APP_UPD_RESULT, 0, 1);
+    }
+    CoUninitialize();
+    if (um) FreeLibrary(um);
+    return rc;
+}
+
 void ShowContextMenu(HWND hwnd) {
     POINT pt;
     GetCursorPos(&pt);
@@ -1414,6 +1631,13 @@ void ShowContextMenu(HWND hwnd) {
     AppendMenu(hMenu, MF_STRING, ID_MENU_EXPORT, L(S_MENU_EXPORT));
     AppendMenu(hMenu, MF_STRING, ID_MENU_IMPORT, L(S_MENU_IMPORT));
     AppendMenu(hMenu, MF_SEPARATOR, 0, NULL);
+    if (g_updLatest > OwnVersion()) {
+        WCHAR upd[64];
+        FormatTo(upd, L(S_MENU_UPDATE_TO), g_updLatest >> 16, (g_updLatest >> 8) & 255, g_updLatest & 255);
+        AppendMenu(hMenu, MF_STRING, ID_MENU_UPDATE, upd);
+    } else {
+        AppendMenu(hMenu, MF_STRING, ID_MENU_UPDATE, L(S_MENU_CHECK_UPD));
+    }
     AppendMenu(hMenu, MF_STRING, ID_MENU_EXIT, L(S_MENU_EXIT));
 
     SetForegroundWindow(hwnd);
@@ -3371,7 +3595,9 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
             }
             return 0;
         }
-        if (lParam == WM_RBUTTONUP) {
+        if (lParam == 0x405 /*NIN_BALLOONUSERCLICK*/) {
+            if (g_balloonIsUpdate) StartUpdate();
+        } else if (lParam == WM_RBUTTONUP) {
             ShowContextMenu(hwnd);
         } else if (lParam == WM_LBUTTONUP || lParam == WM_LBUTTONDBLCLK) {
             DoSettingsDialog(hwnd); // Left-click opens Settings
@@ -3391,6 +3617,10 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
         switch (wmId) {
             case ID_MENU_EXIT:
                 RequestQuit(hwnd);
+                break;
+            case ID_MENU_UPDATE:
+                if (g_updLatest > OwnVersion()) StartUpdate();
+                else SpawnSelf(L"/checkupdate manual");
                 break;
             case ID_SIZE_SMALL:
                 Config::fontSize = Config::sizeSmall;
@@ -3461,6 +3691,11 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
     // --- Animation Logic ---
     // Handles the sliding up/down animation of the clock with floating point precision.
     case WM_TIMER: {
+        if (wParam == 5) { // Daily update check (the work runs in a child process)
+            SetTimer(hwnd, 5, kUpdInterval, NULL);
+            SpawnSelf(L"/checkupdate");
+            return 0;
+        }
         if (wParam == 4) { // Pending exit: retry once the modal has closed
             KillTimer(hwnd, 4);
             RequestQuit(hwnd);
@@ -3570,6 +3805,10 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
         }
         return 0;
 
+    case WM_APP_UPD_RESULT:
+        OnUpdateResult((DWORD)wParam, lParam != 0);
+        return 0;
+
     case WM_APP + 1:
         // A second instance was launched — treat it as "show me"
         manualHidden = false;
@@ -3638,6 +3877,9 @@ void EnableEfficiencyMode() {
 }
 
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow) {
+    // Update helper (spawned by the clock): no window, tray or mutex.
+    if (lpCmdLine && lpCmdLine[0] == '/') return RunUpdateChild(lpCmdLine);
+
     Log("Starting EdgeClock...");
     
     // --- Single Instance Check ---
@@ -3697,6 +3939,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         Log("CreateWindow Failed!");
         return 0;
     }
+
+    SetTimer(hwnd, 5, kUpdFirstDelay, NULL); // First update check; then daily
 
     Log("Entering Message Loop...");
     MSG msg = { };
