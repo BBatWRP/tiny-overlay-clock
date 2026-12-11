@@ -21,3 +21,6 @@ EdgeClock/
 .vscode/
 Thumbs.db
 Desktop.ini
+
+# Signing key backups (private key: never commit)
+*.pfx
