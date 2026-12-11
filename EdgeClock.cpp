@@ -323,7 +323,7 @@ static const WCHAR* kStrEN[S_COUNT] = {
     L"EdgeClock Settings", L"Text", L"Effect", L"Behavior", L"Position",
     L"Font", L"Choose…", L"Size (px)", L"Weight", L"Color", L"Format", L"Custom",
     L"Effect", L"Width", L"Color", L"Power", L"Opacity",
-    L"Slide time", L"Corner", L"Monitor", L"Offset X", L"Y",
+    L"Slide time", L"Corner", L"Monitor", L"Offset X", L"Offset Y",
     L"Save", L"Defaults", L"Cancel",
     L"Outline", L"Soft Shadow", L"Glow", L"Pill",
     L"Regular", L"Bold", L"Italic", L"Bold Italic",
@@ -349,7 +349,7 @@ static const WCHAR* kStrTH[S_COUNT] = {
     L"ตั้งค่า EdgeClock", L"ข้อความ", L"เอฟเฟกต์", L"พฤติกรรม", L"ตำแหน่ง",
     L"ฟอนต์", L"เลือก…", L"ขนาด (px)", L"น้ำหนัก", L"สี", L"รูปแบบ", L"กำหนดเอง",
     L"เอฟเฟกต์", L"ความหนา", L"สี", L"ความเข้ม", L"ความทึบ",
-    L"เวลาเลื่อน", L"มุมจอ", L"จอภาพ", L"ระยะ X", L"Y",
+    L"เวลาเลื่อน", L"มุมจอ", L"จอภาพ", L"ระยะ X", L"ระยะ Y",
     L"บันทึก", L"ค่าเริ่มต้น", L"ยกเลิก",
     L"เส้นขอบ", L"เงานุ่ม", L"เรืองแสง", L"พื้นหลังแคปซูล",
     L"ปกติ", L"หนา", L"เอียง", L"หนาเอียง",
@@ -445,6 +445,8 @@ inline const WCHAR* L(int id) { return g_str[id]; }
 #define ID_COMBO_UI_THEME 3032
 #define ID_COMBO_ACCENT 3033
 #define ID_COMBO_CLOCK_THEME 3034
+#define ID_TRACK_OFFSET_X 3035
+#define ID_TRACK_OFFSET_Y 3036
 
 // Group headings (semibold, brightest text) take ids from this range.
 #define ID_SECTION_FIRST 3100
@@ -1991,6 +1993,9 @@ const COLORREF kClockThemes[][2] = {
 };
 const int kNumClockThemes = (int)(sizeof(kClockThemes) / sizeof(kClockThemes[0]));
 
+// Offset slider reach in px each way; the edit box goes to ClampConfig's +-5000.
+const int kOffsetSlide = 100;
+
 int MatchClockTheme(COLORREF text, COLORREF fx) {
     for (int i = 0; i < kNumClockThemes; ++i)
         if (kClockThemes[i][0] == text && kClockThemes[i][1] == fx) return i;
@@ -2348,10 +2353,17 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
 
             y += GAP;
             // Offsets — allow negative & float (no ES_NUMBER)
+            // Slider for quick nudges (kOffsetSlide px either way); the box
+            // still takes any value ClampConfig allows.
             LABEL(L(S_OFFSET_X), RX, y, RLW);
-            EDIT(RCX, y, 64, ID_EDIT_OFFSET_X);
-            LABEL(L(S_OFFSET_Y), RCX + 72, y, 20);
-            EDIT(RCX + 96, y, 64, ID_EDIT_OFFSET_Y);
+            { HWND tb = SLIDER(RCX - 4, y, 104, ID_TRACK_OFFSET_X); // Signed range: not MAKELPARAM
+                SendMessage(tb, TBM_SETRANGEMIN, FALSE, -kOffsetSlide); SendMessage(tb, TBM_SETRANGEMAX, TRUE, kOffsetSlide); }
+            EDIT(RCX + 104, y, 56, ID_EDIT_OFFSET_X);
+            y += GAP;
+            LABEL(L(S_OFFSET_Y), RX, y, RLW);
+            { HWND tb = SLIDER(RCX - 4, y, 104, ID_TRACK_OFFSET_Y); // Signed range: not MAKELPARAM
+                SendMessage(tb, TBM_SETRANGEMIN, FALSE, -kOffsetSlide); SendMessage(tb, TBM_SETRANGEMAX, TRUE, kOffsetSlide); }
+            EDIT(RCX + 104, y, 56, ID_EDIT_OFFSET_Y);
             y += H + PADY;
             AddCard(RCARD, cardTop, RCARDW, y - cardTop);
 
@@ -2481,7 +2493,8 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
         case WM_NOTIFY: {
             LPNMHDR hdr = (LPNMHDR)lParam;
             if ((hdr->idFrom == ID_TRACK_ANIM_SPEED || hdr->idFrom == ID_TRACK_OPACITY ||
-                 hdr->idFrom == ID_TRACK_FXPOWER) && hdr->code == NM_CUSTOMDRAW) {
+                 hdr->idFrom == ID_TRACK_FXPOWER || hdr->idFrom == ID_TRACK_OFFSET_X ||
+                 hdr->idFrom == ID_TRACK_OFFSET_Y) && hdr->code == NM_CUSTOMDRAW) {
                 LPNMCUSTOMDRAW cd = (LPNMCUSTOMDRAW)lParam;
                 if (cd->dwDrawStage == CDDS_PREPAINT) {
                     DrawSlider(cd);
@@ -2527,6 +2540,13 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
                  FormatTo(valBuf, _T("%d%%"), pos);
                  SetWindowText(GetDlgItem(hwnd, ID_STATIC_FXPOWER_VAL), valBuf);
                  if (g_settingsReady) ApplyPreview(hwnd);
+             } else {
+                 // Offset sliders write their box; its EN_CHANGE does the preview.
+                 int id = GetDlgCtrlID((HWND)lParam);
+                 if (id == ID_TRACK_OFFSET_X || id == ID_TRACK_OFFSET_Y) {
+                     FormatTo(valBuf, _T("%.1f"), (double)(int)SendMessage((HWND)lParam, TBM_GETPOS, 0, 0));
+                     SetDlgItemText(hwnd, id == ID_TRACK_OFFSET_X ? ID_EDIT_OFFSET_X : ID_EDIT_OFFSET_Y, valBuf);
+                 }
              }
              break;
         }
@@ -2538,6 +2558,19 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
             if ((HIWORD(wParam) == EN_SETFOCUS || HIWORD(wParam) == EN_KILLFOCUS) && lParam) {
                 InvalidateField((HWND)lParam);
                 break;
+            }
+
+            // Offset box -> its slider (also while LoadControls fills, so it
+            // runs before the g_settingsReady check). TBM_SETPOS sends no
+            // WM_HSCROLL, so this cannot loop back into the box.
+            if (HIWORD(wParam) == EN_CHANGE && (wmId == ID_EDIT_OFFSET_X || wmId == ID_EDIT_OFFSET_Y)) {
+                TCHAR ob[32];
+                GetDlgItemText(hwnd, wmId, ob, 32);
+                double v = _wtof(ob);
+                int pos = v < -kOffsetSlide ? -kOffsetSlide : v > kOffsetSlide ? kOffsetSlide : (int)(v < 0 ? v - 0.5 : v + 0.5);
+                HWND tb = GetDlgItem(hwnd, wmId == ID_EDIT_OFFSET_X ? ID_TRACK_OFFSET_X : ID_TRACK_OFFSET_Y);
+                SendMessage(tb, TBM_SETPOS, TRUE, pos);
+                InvalidateRect(tb, NULL, TRUE);
             }
 
             // Live preview: any edit field change applies immediately

@@ -32,7 +32,7 @@ EdgeClock blends seamlessly into your desktop environment, providing time withou
   * **Typography**: Select any installed system font and tweak size easily.
   * **Colors**: Personalize the text and outline colors to match your wallpaper.
   * **Animation Control**: Adjust the slide duration — time-based easing stays smooth even under heavy CPU load.
-  * **Positioning**: Fine-tune the X and Y offsets for precise alignment.
+  * **Positioning**: Fine-tune the X and Y offsets with a slider (±100 px) or type any value for precise alignment.
 * **Single Instance Lock**: Ensures only one clock process runs at a time to prevent resource overlap.
 * **Zero Dependencies**: Built pure and statically linked—no heavy frameworks like .NET or Electron required.
 

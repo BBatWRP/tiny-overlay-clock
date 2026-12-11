@@ -489,3 +489,10 @@ Dark1 for light — the shades Windows uses), fixed accents carry a darker
 light-theme shade for contrast. Clock colour themes (`kClockThemes`, combo
 beside the text colour) set text + effect colour together; the combo shows
 "Custom" when the colours match none.
+
+## v1.12 — offset sliders (2026-12-11)
+Offset X / Y each get a row: slider (`kOffsetSlide` = ±100 px) + edit box (still
+any value up to ClampConfig's ±5000). Slider → `WM_HSCROLL` writes the box, whose
+`EN_CHANGE` previews; box → `TBM_SETPOS` (runs before the `g_settingsReady`
+check so `LoadControls` syncs it; sends no `WM_HSCROLL`, so no loop). Signed
+range needs `TBM_SETRANGEMIN/MAX`: `MAKELPARAM(-100, 100)` overflows.
