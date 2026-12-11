@@ -166,6 +166,12 @@ int main() {
     RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\EdgeClockSelftest");
     RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\EdgeClockSelftest");
 
+    // Offset slider: every small offset reachable, round-trips, ends at +-100
+    for (int v = -20; v <= 20; ++v) CHECK(OffsetFromSlider(SliderFromOffset(v)) == v);
+    for (int p = -kOffsetSlide; p < kOffsetSlide; ++p) CHECK(OffsetFromSlider(p + 1) >= OffsetFromSlider(p));
+    CHECK(OffsetFromSlider(kOffsetSlide) == 100 && OffsetFromSlider(-kOffsetSlide) == -100);
+    CHECK(SliderFromOffset(4000) == kOffsetSlide && SliderFromOffset(-4000) == -kOffsetSlide);
+
     if (g_fail) { printf("%d check(s) failed\n", g_fail); return 1; }
     printf("selftest: all checks passed\n");
     return 0;

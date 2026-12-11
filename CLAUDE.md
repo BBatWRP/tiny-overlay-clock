@@ -496,3 +496,6 @@ any value up to ClampConfig's ±5000). Slider → `WM_HSCROLL` writes the box, w
 `EN_CHANGE` previews; box → `TBM_SETPOS` (runs before the `g_settingsReady`
 check so `LoadControls` syncs it; sends no `WM_HSCROLL`, so no loop). Signed
 range needs `TBM_SETRANGEMIN/MAX`: `MAKELPARAM(-100, 100)` overflows.
+v1.12.1: the mapping is quadratic (`OffsetFromSlider`/`SliderFromOffset`, integer px):
+linear skipped -2, -3 while dragging (201 positions on ~90 px). The box→slider sync
+leaves the thumb alone if it already maps to the value, or dragging jitters. Self-tested.

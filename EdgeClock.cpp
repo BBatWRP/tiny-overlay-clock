@@ -1996,6 +1996,19 @@ const int kNumClockThemes = (int)(sizeof(kClockThemes) / sizeof(kClockThemes[0])
 // Offset slider reach in px each way; the edit box goes to ClampConfig's +-5000.
 const int kOffsetSlide = 100;
 
+// The slider has 201 positions on ~90 px, so a linear mapping skipped values
+// (-2, -3...) while dragging. Quadratic: fine near 0 where offsets usually
+// sit (every integer up to ~20 is reachable), coarse towards +-100.
+int OffsetFromSlider(int p) {
+    return (p * (p < 0 ? -p : p) + (p < 0 ? -50 : 50)) / 100;
+}
+int SliderFromOffset(double v) {
+    double a = v < 0 ? -v : v;
+    int p = 0;
+    while (p < kOffsetSlide && OffsetFromSlider(p) < a - 0.5) ++p; // Nearest-or-above
+    return v < 0 ? -p : p;
+}
+
 int MatchClockTheme(COLORREF text, COLORREF fx) {
     for (int i = 0; i < kNumClockThemes; ++i)
         if (kClockThemes[i][0] == text && kClockThemes[i][1] == fx) return i;
@@ -2544,7 +2557,7 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
                  // Offset sliders write their box; its EN_CHANGE does the preview.
                  int id = GetDlgCtrlID((HWND)lParam);
                  if (id == ID_TRACK_OFFSET_X || id == ID_TRACK_OFFSET_Y) {
-                     FormatTo(valBuf, _T("%.1f"), (double)(int)SendMessage((HWND)lParam, TBM_GETPOS, 0, 0));
+                     FormatTo(valBuf, _T("%.1f"), (double)OffsetFromSlider((int)SendMessage((HWND)lParam, TBM_GETPOS, 0, 0)));
                      SetDlgItemText(hwnd, id == ID_TRACK_OFFSET_X ? ID_EDIT_OFFSET_X : ID_EDIT_OFFSET_Y, valBuf);
                  }
              }
@@ -2567,10 +2580,14 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPa
                 TCHAR ob[32];
                 GetDlgItemText(hwnd, wmId, ob, 32);
                 double v = _wtof(ob);
-                int pos = v < -kOffsetSlide ? -kOffsetSlide : v > kOffsetSlide ? kOffsetSlide : (int)(v < 0 ? v - 0.5 : v + 0.5);
                 HWND tb = GetDlgItem(hwnd, wmId == ID_EDIT_OFFSET_X ? ID_TRACK_OFFSET_X : ID_TRACK_OFFSET_Y);
-                SendMessage(tb, TBM_SETPOS, TRUE, pos);
-                InvalidateRect(tb, NULL, TRUE);
+                // Leave the thumb alone when it already shows this value: while
+                // dragging, snapping it to the canonical position would jitter.
+                int cur = (int)SendMessage(tb, TBM_GETPOS, 0, 0);
+                if ((double)OffsetFromSlider(cur) != v) {
+                    SendMessage(tb, TBM_SETPOS, TRUE, SliderFromOffset(v));
+                    InvalidateRect(tb, NULL, TRUE);
+                }
             }
 
             // Live preview: any edit field change applies immediately
