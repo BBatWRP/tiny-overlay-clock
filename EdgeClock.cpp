@@ -3855,6 +3855,13 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
         return 0;
     }
 
+    case WM_CLOSE:
+        // taskkill (without /f), Task Manager-style closers and scripts send
+        // this. DefWindowProc would DestroyWindow under an open modal
+        // (Settings, a picker) - the hazard RequestQuit exists to avoid.
+        RequestQuit(hwnd);
+        return 0;
+
     case WM_ENDSESSION:
         // Graceful cleanup when Windows shuts down or user logs off
         if (wParam) {
